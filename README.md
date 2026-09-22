@@ -1,10 +1,10 @@
 # QPub Server
 
-Real-time messaging (pub/sub) and job queues. Self-hostable over REST and WebSocket.
+Real-time **Channels** (pub/sub) and **Queues**. Self-hostable over REST and WebSocket.
 
 ## Features
 
-- Pub/Sub over WebSocket + REST publish
+- Channels — pub/sub over WebSocket + REST publish
 - Job queues (enqueue / pull / workers / webhooks)
 - Tenant isolation with rate limits
 - API key + client token auth
