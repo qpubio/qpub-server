@@ -23,9 +23,16 @@ func SetupRoutes(router *gin.Engine, cfg *config.Config, h *controlHandler.Handl
 	v1 := router.Group("/control/v1")
 	v1.Use(requireControlToken(cfg.App.ControlAPIToken))
 	{
+		v1.GET("/server", h.GetServer)
+		v1.GET("/metrics", h.MetricsExport)
+
 		v1.POST("/tenants", h.CreateTenant)
+		v1.GET("/tenants", h.ListTenants)
 		v1.GET("/tenants/:tenantID", h.GetTenant)
 		v1.DELETE("/tenants/:tenantID", h.DeleteTenant)
+		v1.GET("/tenants/:tenantID/stats", h.GetTenantStats)
+		v1.GET("/tenants/:tenantID/connections", h.ListConnections)
+		v1.GET("/tenants/:tenantID/channels", h.ListChannels)
 
 		v1.PUT("/tenants/:tenantID/limits", h.SetLimits)
 		v1.GET("/tenants/:tenantID/limits", h.GetLimits)
@@ -44,8 +51,6 @@ func SetupRoutes(router *gin.Engine, cfg *config.Config, h *controlHandler.Handl
 		v1.DELETE("/tenants/:tenantID/queues/:queueName/jobs/:jobId", h.CancelJob)
 		v1.POST("/tenants/:tenantID/queues/:queueName/jobs/:jobId/retry", h.RetryJob)
 		v1.GET("/tenants/:tenantID/workers", h.ListWorkers)
-
-		v1.GET("/metrics", h.MetricsExport)
 	}
 }
 

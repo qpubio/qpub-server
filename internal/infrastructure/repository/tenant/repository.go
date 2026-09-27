@@ -33,6 +33,22 @@ func (r *repository) DeleteTenant(tenantID id.Int) error {
 	return r.db.Where("id = ?", tenantID).Delete(&tenant.Tenant{}).Error
 }
 
+func (r *repository) ListTenants(offset, limit int) ([]tenant.Tenant, int64, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	var total int64
+	if err := r.db.Model(&tenant.Tenant{}).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var tenants []tenant.Tenant
+	err := r.db.Order("id ASC").Offset(offset).Limit(limit).Find(&tenants).Error
+	return tenants, total, err
+}
+
 func (r *repository) ListDeleting(limit int) ([]tenant.Tenant, error) {
 	if limit <= 0 {
 		limit = 100

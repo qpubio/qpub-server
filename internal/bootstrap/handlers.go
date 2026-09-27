@@ -1,6 +1,8 @@
 package bootstrap
 
 import (
+	"time"
+
 	authTokenHandler "github.com/qpubio/qpub-server/internal/api/http/handler/auth/token"
 	controlHandler "github.com/qpubio/qpub-server/internal/api/http/handler/control"
 	publicationHandler "github.com/qpubio/qpub-server/internal/api/http/handler/messaging/publication"
@@ -13,8 +15,10 @@ import (
 	"github.com/qpubio/qpub-server/internal/bootstrap/container"
 	"github.com/qpubio/qpub-server/internal/domain/apikey"
 	authToken "github.com/qpubio/qpub-server/internal/domain/auth/token"
+	"github.com/qpubio/qpub-server/internal/domain/messaging/channel"
 	"github.com/qpubio/qpub-server/internal/domain/messaging/client"
 	"github.com/qpubio/qpub-server/internal/domain/messaging/connection"
+	"github.com/qpubio/qpub-server/internal/domain/project/stat/realtime"
 	"github.com/qpubio/qpub-server/internal/domain/messaging/publication"
 	"github.com/qpubio/qpub-server/internal/domain/messaging/subscription"
 	logBroadcast "github.com/qpubio/qpub-server/internal/domain/project/log/broadcast"
@@ -127,6 +131,19 @@ func (a *App) setupHandlers() error {
 	if err != nil {
 		return err
 	}
+	realtimeService, err := container.GetTyped[realtime.Service](a.container)
+	if err != nil {
+		return err
+	}
+	connectionRepo, err := container.GetTyped[connection.Repository](a.container)
+	if err != nil {
+		return err
+	}
+	channelRepo, err := container.GetTyped[channel.Repository](a.container)
+	if err != nil {
+		return err
+	}
+	cluster := a.config.Infrastructure.Cluster
 	a.handlers.ControlHandler = controlHandler.NewHandler(
 		tenantService,
 		apiKeyService,
@@ -136,6 +153,14 @@ func (a *App) setupHandlers() error {
 		queueWorkerService,
 		cleanupService,
 		a.config.Infrastructure.Queue,
+		realtimeService,
+		connectionRepo,
+		channelRepo,
+		a.instanceID,
+		cluster.ServerID(a.instanceID),
+		cluster.VMName,
+		time.Now().UTC(),
+		controlHandler.ServerVersion(),
 	)
 
 	a.logger.Info(log.App, "HTTP handlers setup completed")

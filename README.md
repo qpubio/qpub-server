@@ -47,17 +47,23 @@ Authenticate with `CONTROL_API_TOKEN` (`Authorization: Bearer …` or `X-Control
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/health` | Health (no auth) |
+| GET | `/control/v1/server` | Instance identity (id, version, uptime) |
+| GET | `/control/v1/metrics` | Instance-wide realtime stats rollup |
 | POST | `/control/v1/tenants` | Ensure tenant `{ "id": <int> }` |
+| GET | `/control/v1/tenants` | List tenants (paginated) |
 | GET | `/control/v1/tenants/:tenantID` | Get tenant |
 | DELETE | `/control/v1/tenants/:tenantID` | Delete tenant and its keys |
+| GET | `/control/v1/tenants/:tenantID/stats` | Realtime stats for tenant |
+| GET | `/control/v1/tenants/:tenantID/connections` | WebSocket connections (paginated) |
+| GET | `/control/v1/tenants/:tenantID/channels` | Local channels (paginated) |
 | PUT | `/control/v1/tenants/:tenantID/limits` | Set rate limits |
 | GET | `/control/v1/tenants/:tenantID/limits` | Get rate limits |
 | POST | `/control/v1/tenants/:tenantID/keys` | Create API key |
 | GET | `/control/v1/tenants/:tenantID/keys` | List API keys |
+| PUT | `/control/v1/tenants/:tenantID/keys/:keyID` | Update API key |
 | DELETE | `/control/v1/tenants/:tenantID/keys/:keyID` | Delete API key |
 | GET | `/control/v1/tenants/:tenantID/queues` | List queues |
 | GET | `/control/v1/tenants/:tenantID/workers` | List workers |
-| GET | `/control/v1/metrics` | Metrics export hook |
 
 ## License
 

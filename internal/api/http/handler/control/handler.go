@@ -16,6 +16,9 @@ import (
 	"github.com/qpubio/qpub-server/internal/domain/queue/lifecycle"
 	domainRouter "github.com/qpubio/qpub-server/internal/domain/queue/router"
 	domainWorker "github.com/qpubio/qpub-server/internal/domain/queue/worker"
+	"github.com/qpubio/qpub-server/internal/domain/messaging/channel"
+	"github.com/qpubio/qpub-server/internal/domain/messaging/connection"
+	"github.com/qpubio/qpub-server/internal/domain/project/stat/realtime"
 	"github.com/qpubio/qpub-server/internal/domain/tenant"
 	"github.com/qpubio/qpub-server/internal/config/infrastructure"
 	"github.com/qpubio/qpub-server/internal/shared/id"
@@ -26,14 +29,22 @@ import (
 
 // Handler serves the control API for provisioning tenants, keys, limits, and queue admin.
 type Handler struct {
-	tenantService tenant.Service
-	apiKeyService apiKeyDomain.Service
-	queueService  domainQueue.Service
-	jobService    domainJob.Service
-	router        domainRouter.Service
-	workerService domainWorker.Service
-	cleanup       domainCleanup.Service
-	queueCfg      infrastructure.Queue
+	tenantService   tenant.Service
+	apiKeyService   apiKeyDomain.Service
+	queueService    domainQueue.Service
+	jobService      domainJob.Service
+	router          domainRouter.Service
+	workerService   domainWorker.Service
+	cleanup         domainCleanup.Service
+	queueCfg        infrastructure.Queue
+	realtimeService realtime.Service
+	connectionRepo  connection.Repository
+	channelRepo     channel.Repository
+	instanceID      id.ULID
+	serverID        string
+	vmName          string
+	startedAt       time.Time
+	version         string
 }
 
 func NewHandler(
@@ -45,16 +56,32 @@ func NewHandler(
 	workerService domainWorker.Service,
 	cleanup domainCleanup.Service,
 	queueCfg infrastructure.Queue,
+	realtimeService realtime.Service,
+	connectionRepo connection.Repository,
+	channelRepo channel.Repository,
+	instanceID id.ULID,
+	serverID string,
+	vmName string,
+	startedAt time.Time,
+	version string,
 ) *Handler {
 	return &Handler{
-		tenantService: tenantService,
-		apiKeyService: apiKeyService,
-		queueService:  queueService,
-		jobService:    jobService,
-		router:        router,
-		workerService: workerService,
-		cleanup:       cleanup,
-		queueCfg:      queueCfg,
+		tenantService:   tenantService,
+		apiKeyService:   apiKeyService,
+		queueService:    queueService,
+		jobService:      jobService,
+		router:          router,
+		workerService:   workerService,
+		cleanup:         cleanup,
+		queueCfg:        queueCfg,
+		realtimeService: realtimeService,
+		connectionRepo:  connectionRepo,
+		channelRepo:     channelRepo,
+		instanceID:      instanceID,
+		serverID:        serverID,
+		vmName:          vmName,
+		startedAt:       startedAt,
+		version:         version,
 	}
 }
 
@@ -535,10 +562,16 @@ func (h *Handler) RetryJob(c *gin.Context) {
 }
 
 func (h *Handler) MetricsExport(c *gin.Context) {
-	// Placeholder: structured metrics export TBD; telemetry today lives in Redis snapshots.
+	rollup, tenantCount, err := h.aggregateMetrics(c)
+	if err != nil {
+		response.InternalError(c, err.Error())
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"status":  "ok",
-		"message": "metrics export available via redis telemetry snapshots; structured export TBD",
+		"instance_id":   h.instanceID,
+		"tenant_count":  tenantCount,
+		"stats":         rollup,
+		"collected_at":  time.Now().UTC(),
 	})
 }
 

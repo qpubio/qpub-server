@@ -2,6 +2,7 @@ package tenant
 
 import (
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -96,6 +97,41 @@ func (s *Service) Delete(tenantID id.Int) error {
 	delete(s.tenants, tenantID)
 	delete(s.limits, tenantID)
 	return nil
+}
+
+func (s *Service) List(page, perPage int) ([]tenant.Tenant, int64, error) {
+	if page <= 0 {
+		page = 1
+	}
+	if perPage <= 0 {
+		perPage = 10
+	}
+	if perPage > 100 {
+		perPage = 100
+	}
+	offset := (page - 1) * perPage
+
+	if s.repo != nil {
+		return s.repo.ListTenants(offset, perPage)
+	}
+
+	s.mu.RLock()
+	all := make([]tenant.Tenant, 0, len(s.tenants))
+	for _, t := range s.tenants {
+		all = append(all, t)
+	}
+	s.mu.RUnlock()
+
+	sort.Slice(all, func(i, j int) bool { return all[i].ID < all[j].ID })
+	total := int64(len(all))
+	if offset >= len(all) {
+		return []tenant.Tenant{}, total, nil
+	}
+	end := offset + perPage
+	if end > len(all) {
+		end = len(all)
+	}
+	return all[offset:end], total, nil
 }
 
 func (s *Service) Get(tenantID id.Int) (tenant.Tenant, error) {
