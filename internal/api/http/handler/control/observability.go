@@ -8,6 +8,7 @@ import (
 
 	"github.com/qpubio/qpub-server/internal/application/dto"
 	"github.com/qpubio/qpub-server/internal/api/response"
+	"github.com/qpubio/qpub-server/internal/application/service/queue/platform"
 	"github.com/qpubio/qpub-server/internal/domain/project/stat/realtime"
 	"github.com/qpubio/qpub-server/internal/shared/id"
 	"github.com/qpubio/qpub-server/internal/shared/pagination"
@@ -86,9 +87,11 @@ func (h *Handler) ListConnections(c *gin.Context) {
 		response.BadRequest(c, "invalid tenant id")
 		return
 	}
-	if _, err := h.tenantService.Get(tenantID); err != nil {
-		response.NotFound(c, "tenant not found")
-		return
+	if tenantID != platform.PlatformProjectID {
+		if _, err := h.tenantService.Get(tenantID); err != nil {
+			response.NotFound(c, "tenant not found")
+			return
+		}
 	}
 	conns, err := h.connectionRepo.FindAllByProjectID(tenantID)
 	if err != nil {
@@ -144,9 +147,11 @@ func (h *Handler) ListChannels(c *gin.Context) {
 		response.BadRequest(c, "invalid tenant id")
 		return
 	}
-	if _, err := h.tenantService.Get(tenantID); err != nil {
-		response.NotFound(c, "tenant not found")
-		return
+	if tenantID != platform.PlatformProjectID {
+		if _, err := h.tenantService.Get(tenantID); err != nil {
+			response.NotFound(c, "tenant not found")
+			return
+		}
 	}
 	all, err := h.channelRepo.FindAllLocal()
 	if err != nil {
