@@ -10,6 +10,7 @@ type Service interface {
 	Delete(tenantID id.Int) error
 	BeginDelete(tenantID id.Int) error
 	Get(tenantID id.Int) (Tenant, error)
+	GetByPublicID(publicID id.Hash) (Tenant, error)
 	List(page, perPage int) ([]Tenant, int64, error)
 
 	SetLimits(tenantID id.Int, inboundPerSecond, outboundPerSecond int64) (Limits, error)
@@ -22,6 +23,7 @@ type Repository interface {
 	UpdateTenant(t Tenant) error
 	DeleteTenant(tenantID id.Int) error
 	FindTenant(tenantID id.Int) (*Tenant, error)
+	FindByPublicID(publicID id.Hash) (*Tenant, error)
 	ListTenants(offset, limit int) ([]Tenant, int64, error)
 	ListDeleting(limit int) ([]Tenant, error)
 

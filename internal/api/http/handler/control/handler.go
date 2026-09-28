@@ -86,7 +86,7 @@ func NewHandler(
 }
 
 type createTenantRequest struct {
-	ID id.Int `json:"id" binding:"required"`
+	ID flexibleTenantID `json:"id" binding:"required"`
 }
 
 type setLimitsRequest struct {
@@ -114,16 +114,21 @@ func (h *Handler) CreateTenant(c *gin.Context) {
 		response.BadRequest(c, err.Error())
 		return
 	}
-	t, err := h.tenantService.Ensure(req.ID)
+	tenantID, err := h.resolveFlexibleTenantID(req.ID)
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	t, err := h.tenantService.Ensure(tenantID)
 	if err != nil {
 		response.InternalError(c, err.Error())
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"id": t.ID, "created_at": t.CreatedAt})
+	c.JSON(http.StatusCreated, gin.H{"id": t.PublicID, "created_at": t.CreatedAt})
 }
 
 func (h *Handler) DeleteTenant(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -136,11 +141,11 @@ func (h *Handler) DeleteTenant(c *gin.Context) {
 		response.InternalError(c, err.Error())
 		return
 	}
-	c.JSON(http.StatusAccepted, gin.H{"status": "deleting", "tenant_id": tenantID})
+	c.JSON(http.StatusAccepted, gin.H{"status": "deleting", "tenant_id": h.tenantPublicID(tenantID)})
 }
 
 func (h *Handler) GetTenant(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -150,11 +155,11 @@ func (h *Handler) GetTenant(c *gin.Context) {
 		response.NotFound(c, "tenant not found")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"id": t.ID, "status": t.Status, "created_at": t.CreatedAt})
+	c.JSON(http.StatusOK, gin.H{"id": t.PublicID, "status": t.Status, "created_at": t.CreatedAt})
 }
 
 func (h *Handler) DeleteQueue(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -187,7 +192,7 @@ func (h *Handler) DeleteQueue(c *gin.Context) {
 }
 
 func (h *Handler) SetLimits(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -203,7 +208,7 @@ func (h *Handler) SetLimits(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"tenant_id":           l.TenantID,
+		"tenant_id":           h.tenantPublicID(l.TenantID),
 		"inbound_per_second":  l.InboundPerSecond,
 		"outbound_per_second": l.OutboundPerSecond,
 		"updated_at":          l.UpdatedAt,
@@ -211,7 +216,7 @@ func (h *Handler) SetLimits(c *gin.Context) {
 }
 
 func (h *Handler) GetLimits(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -222,7 +227,7 @@ func (h *Handler) GetLimits(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"tenant_id":           l.TenantID,
+		"tenant_id":           h.tenantPublicID(l.TenantID),
 		"inbound_per_second":  l.InboundPerSecond,
 		"outbound_per_second": l.OutboundPerSecond,
 		"updated_at":          l.UpdatedAt,
@@ -230,7 +235,7 @@ func (h *Handler) GetLimits(c *gin.Context) {
 }
 
 func (h *Handler) CreateAPIKey(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -260,9 +265,8 @@ func (h *Handler) CreateAPIKey(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{
-		"id":         key.ID,
-		"public_id":  key.PublicID,
-		"project_id": key.ProjectID,
+		"id":         key.PublicID,
+		"project_id": h.tenantPublicID(key.ProjectID),
 		"name":       key.Name,
 		"secret_key": key.SecretKey,
 		"permission": apiKeyDomain.EnsurePermission(key.Permission),
@@ -273,7 +277,7 @@ func (h *Handler) CreateAPIKey(c *gin.Context) {
 }
 
 func (h *Handler) ListAPIKeys(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -286,9 +290,8 @@ func (h *Handler) ListAPIKeys(c *gin.Context) {
 	out := make([]gin.H, 0, len(keys))
 	for _, k := range keys {
 		out = append(out, gin.H{
-			"id":         k.ID,
-			"public_id":  k.PublicID,
-			"project_id": k.ProjectID,
+			"id":         k.PublicID,
+			"project_id": h.tenantPublicID(k.ProjectID),
 			"name":       k.Name,
 			"secret_key": k.SecretKey,
 			"permission": apiKeyDomain.EnsurePermission(k.Permission),
@@ -301,17 +304,12 @@ func (h *Handler) ListAPIKeys(c *gin.Context) {
 }
 
 func (h *Handler) UpdateAPIKey(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
 	}
-	keyID, err := strconv.Atoi(c.Param("keyID"))
-	if err != nil {
-		response.BadRequest(c, "invalid key id")
-		return
-	}
-	existing, err := h.apiKeyService.Get(id.Int(keyID))
+	existing, err := h.apiKeyService.GetByPublicID(id.Hash(c.Param("keyID")))
 	if err != nil || existing.ProjectID != tenantID {
 		response.NotFound(c, "api key not found")
 		return
@@ -343,9 +341,8 @@ func (h *Handler) UpdateAPIKey(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"id":         key.ID,
-		"public_id":  key.PublicID,
-		"project_id": key.ProjectID,
+		"id":         key.PublicID,
+		"project_id": h.tenantPublicID(key.ProjectID),
 		"name":       key.Name,
 		"secret_key": key.SecretKey,
 		"permission": apiKeyDomain.EnsurePermission(key.Permission),
@@ -356,17 +353,12 @@ func (h *Handler) UpdateAPIKey(c *gin.Context) {
 }
 
 func (h *Handler) DeleteAPIKey(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
 	}
-	keyID, err := strconv.Atoi(c.Param("keyID"))
-	if err != nil {
-		response.BadRequest(c, "invalid key id")
-		return
-	}
-	key, err := h.apiKeyService.Get(id.Int(keyID))
+	key, err := h.apiKeyService.GetByPublicID(id.Hash(c.Param("keyID")))
 	if err != nil || key.ProjectID != tenantID {
 		response.NotFound(c, "api key not found")
 		return
@@ -379,7 +371,7 @@ func (h *Handler) DeleteAPIKey(c *gin.Context) {
 }
 
 func (h *Handler) ListQueues(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -406,7 +398,7 @@ func (h *Handler) ListQueues(c *gin.Context) {
 }
 
 func (h *Handler) ListWorkers(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -417,14 +409,19 @@ func (h *Handler) ListWorkers(c *gin.Context) {
 		response.InternalError(c, err.Error())
 		return
 	}
+	workersDTO := dto.ToWorkersDTO(workers, h.queueCfg.Cleanup.WorkerStaleDisplay)
+	projPub := h.tenantPublicID(tenantID)
+	for i := range workersDTO {
+		workersDTO[i].ProjectID = projPub
+	}
 	response.OK(c, dto.WorkersResponse{
-		Workers:    dto.ToWorkersDTO(workers, h.queueCfg.Cleanup.WorkerStaleDisplay),
+		Workers:    workersDTO,
 		Pagination: dto.ToPaginationDTO(int(total), params.PerPage, params.Page),
 	})
 }
 
 func (h *Handler) GetQueue(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -448,7 +445,7 @@ func (h *Handler) GetQueue(c *gin.Context) {
 }
 
 func (h *Handler) ListJobs(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -487,7 +484,7 @@ func (h *Handler) ListJobs(c *gin.Context) {
 }
 
 func (h *Handler) GetJobCounts(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -502,7 +499,7 @@ func (h *Handler) GetJobCounts(c *gin.Context) {
 }
 
 func (h *Handler) GetJob(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -522,7 +519,7 @@ func (h *Handler) GetJob(c *gin.Context) {
 }
 
 func (h *Handler) CancelJob(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -542,7 +539,7 @@ func (h *Handler) CancelJob(c *gin.Context) {
 }
 
 func (h *Handler) RetryJob(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -568,17 +565,9 @@ func (h *Handler) MetricsExport(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"instance_id":   h.instanceID,
-		"tenant_count":  tenantCount,
-		"stats":         rollup,
-		"collected_at":  time.Now().UTC(),
+		"instance_id":  h.instanceID,
+		"tenant_count": tenantCount,
+		"stats":        rollup,
+		"collected_at": time.Now().UTC(),
 	})
-}
-
-func parseTenantID(c *gin.Context) (id.Int, error) {
-	n, err := strconv.Atoi(c.Param("tenantID"))
-	if err != nil {
-		return 0, err
-	}
-	return id.Int(n), nil
 }

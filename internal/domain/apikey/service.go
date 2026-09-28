@@ -21,4 +21,7 @@ type Service interface {
 
 	// ListByProjectID retrieves an API key by its project ID
 	ListByProjectID(projID id.Int) ([]APIKey, error)
+
+	// GetByPublicID retrieves an API key by its public hash ID
+	GetByPublicID(publicID id.Hash) (APIKey, error)
 }

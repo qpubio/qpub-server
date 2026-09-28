@@ -9,9 +9,10 @@ import (
 )
 
 // WorkerDTO is the REST/control representation of a registered external worker.
+// ProjectID is the external hash PublicID (same encoding as tenants/projects).
 type WorkerDTO struct {
 	ID         id.ULID   `json:"id"`
-	ProjectID  id.Int    `json:"project_id"`
+	ProjectID  id.Hash   `json:"project_id"`
 	Name       string    `json:"name"`
 	Queues     []string  `json:"queues"`
 	LastSeenAt time.Time `json:"last_seen_at"`
@@ -27,7 +28,7 @@ func ToWorkerDTO(w domainWorker.Worker, staleAfter time.Duration) WorkerDTO {
 	}
 	return WorkerDTO{
 		ID:         w.ID,
-		ProjectID:  w.ProjectID,
+		ProjectID:  id.HashID(w.ProjectID),
 		Name:       w.Name,
 		Queues:     decodeWorkerQueues(w.Queues),
 		LastSeenAt: w.LastSeenAt,
@@ -39,7 +40,7 @@ func ToWorkerDTO(w domainWorker.Worker, staleAfter time.Duration) WorkerDTO {
 
 // WorkersResponse wraps a list of workers.
 type WorkersResponse struct {
-	Workers    []WorkerDTO   `json:"workers"`
+	Workers    []WorkerDTO    `json:"workers"`
 	Pagination *PaginationDTO `json:"pagination,omitempty"`
 }
 

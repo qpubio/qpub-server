@@ -19,9 +19,10 @@ func NewRepository(db *gorm.DB) tenant.Repository {
 }
 
 func (r *repository) UpsertTenant(t tenant.Tenant) error {
+	// On conflict, refresh status/updated_at only — never blank a stored public_id.
 	return r.db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "id"}},
-		UpdateAll: true,
+		DoUpdates: clause.AssignmentColumns([]string{"status", "updated_at"}),
 	}).Create(&t).Error
 }
 
@@ -74,6 +75,21 @@ func (r *repository) FindTenant(tenantID id.Int) (*tenant.Tenant, error) {
 		return nil, nil
 	}
 	return &tenants[0], nil
+}
+
+func (r *repository) FindByPublicID(publicID id.Hash) (*tenant.Tenant, error) {
+	if publicID == "" {
+		return nil, nil
+	}
+	var t tenant.Tenant
+	err := r.db.Where("public_id = ?", publicID).First(&t).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
 }
 
 func (r *repository) UpsertLimits(l tenant.Limits) error {

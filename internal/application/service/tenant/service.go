@@ -17,18 +17,41 @@ type Service struct {
 	logger logger.Service
 	repo   tenant.Repository
 
-	mu      sync.RWMutex
-	tenants map[id.Int]tenant.Tenant
-	limits  map[id.Int]tenant.Limits
+	mu         sync.RWMutex
+	tenants    map[id.Int]tenant.Tenant
+	byPublicID map[id.Hash]id.Int
+	limits     map[id.Int]tenant.Limits
 }
 
 func NewService(logger logger.Service, repo tenant.Repository) tenant.Service {
 	return &Service{
-		logger:  logger,
-		repo:    repo,
-		tenants: make(map[id.Int]tenant.Tenant),
-		limits:  make(map[id.Int]tenant.Limits),
+		logger:     logger,
+		repo:       repo,
+		tenants:    make(map[id.Int]tenant.Tenant),
+		byPublicID: make(map[id.Hash]id.Int),
+		limits:     make(map[id.Int]tenant.Limits),
 	}
+}
+
+func (s *Service) cacheTenant(t tenant.Tenant) {
+	s.tenants[t.ID] = t
+	if t.PublicID != "" {
+		s.byPublicID[t.PublicID] = t.ID
+	}
+}
+
+func (s *Service) healPublicID(t *tenant.Tenant) error {
+	if t.PublicID != "" {
+		return nil
+	}
+	t.PublicID = id.HashID(t.ID)
+	t.UpdatedAt = time.Now().UTC()
+	if s.repo != nil {
+		if err := s.repo.UpdateTenant(*t); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) Ensure(tenantID id.Int) (tenant.Tenant, error) {
@@ -40,18 +63,42 @@ func (s *Service) Ensure(tenantID id.Int) (tenant.Tenant, error) {
 	defer s.mu.Unlock()
 
 	if t, ok := s.tenants[tenantID]; ok {
+		if err := s.healPublicID(&t); err != nil {
+			return tenant.Tenant{}, err
+		}
+		s.cacheTenant(t)
 		return t, nil
 	}
 
+	if s.repo != nil {
+		existing, err := s.repo.FindTenant(tenantID)
+		if err != nil {
+			return tenant.Tenant{}, err
+		}
+		if existing != nil {
+			if err := s.healPublicID(existing); err != nil {
+				return tenant.Tenant{}, err
+			}
+			s.cacheTenant(*existing)
+			return *existing, nil
+		}
+	}
+
 	now := time.Now().UTC()
-	t := tenant.Tenant{ID: tenantID, Status: tenant.StatusActive, CreatedAt: now, UpdatedAt: now}
+	t := tenant.Tenant{
+		ID:        tenantID,
+		PublicID:  id.HashID(tenantID),
+		Status:    tenant.StatusActive,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
 	if s.repo != nil {
 		if err := s.repo.UpsertTenant(t); err != nil {
 			return tenant.Tenant{}, err
 		}
 	}
-	s.tenants[tenantID] = t
-	s.logger.Info(log.App, "Ensured messaging tenant id=%d", tenantID)
+	s.cacheTenant(t)
+	s.logger.Info(log.App, "Ensured messaging tenant id=%d public_id=%s", tenantID, t.PublicID)
 	return t, nil
 }
 
@@ -79,7 +126,7 @@ func (s *Service) BeginDelete(tenantID id.Int) error {
 		if err := s.repo.UpdateTenant(*t); err != nil {
 			return err
 		}
-		s.tenants[tenantID] = *t
+		s.cacheTenant(*t)
 	}
 	return nil
 }
@@ -88,6 +135,9 @@ func (s *Service) Delete(tenantID id.Int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if t, ok := s.tenants[tenantID]; ok && t.PublicID != "" {
+		delete(s.byPublicID, t.PublicID)
+	}
 	if s.repo != nil {
 		_ = s.repo.DeleteLimits(tenantID)
 		if err := s.repo.DeleteTenant(tenantID); err != nil {
@@ -112,7 +162,19 @@ func (s *Service) List(page, perPage int) ([]tenant.Tenant, int64, error) {
 	offset := (page - 1) * perPage
 
 	if s.repo != nil {
-		return s.repo.ListTenants(offset, perPage)
+		tenants, total, err := s.repo.ListTenants(offset, perPage)
+		if err != nil {
+			return nil, 0, err
+		}
+		// Heal empty public IDs on list (migration/race safety).
+		for i := range tenants {
+			if tenants[i].PublicID == "" {
+				if err := s.healPublicIDLocked(&tenants[i]); err != nil {
+					return nil, 0, err
+				}
+			}
+		}
+		return tenants, total, nil
 	}
 
 	s.mu.RLock()
@@ -134,10 +196,25 @@ func (s *Service) List(page, perPage int) ([]tenant.Tenant, int64, error) {
 	return all[offset:end], total, nil
 }
 
+// healPublicIDLocked persists a healed public id; caller must not hold s.mu for repo Update
+// when called from List with repo path — List does not hold the lock.
+func (s *Service) healPublicIDLocked(t *tenant.Tenant) error {
+	return s.healPublicID(t)
+}
+
 func (s *Service) Get(tenantID id.Int) (tenant.Tenant, error) {
 	s.mu.RLock()
 	if t, ok := s.tenants[tenantID]; ok {
 		s.mu.RUnlock()
+		if t.PublicID == "" {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if err := s.healPublicID(&t); err != nil {
+				return tenant.Tenant{}, err
+			}
+			s.cacheTenant(t)
+			return t, nil
+		}
 		return t, nil
 	}
 	s.mu.RUnlock()
@@ -148,8 +225,39 @@ func (s *Service) Get(tenantID id.Int) (tenant.Tenant, error) {
 			return tenant.Tenant{}, err
 		}
 		if t != nil {
+			if err := s.healPublicID(t); err != nil {
+				return tenant.Tenant{}, err
+			}
 			s.mu.Lock()
-			s.tenants[tenantID] = *t
+			s.cacheTenant(*t)
+			s.mu.Unlock()
+			return *t, nil
+		}
+	}
+	return tenant.Tenant{}, fmt.Errorf("tenant not found")
+}
+
+func (s *Service) GetByPublicID(publicID id.Hash) (tenant.Tenant, error) {
+	if publicID == "" {
+		return tenant.Tenant{}, fmt.Errorf("tenant not found")
+	}
+
+	s.mu.RLock()
+	if tid, ok := s.byPublicID[publicID]; ok {
+		t := s.tenants[tid]
+		s.mu.RUnlock()
+		return t, nil
+	}
+	s.mu.RUnlock()
+
+	if s.repo != nil {
+		t, err := s.repo.FindByPublicID(publicID)
+		if err != nil {
+			return tenant.Tenant{}, err
+		}
+		if t != nil {
+			s.mu.Lock()
+			s.cacheTenant(*t)
 			s.mu.Unlock()
 			return *t, nil
 		}

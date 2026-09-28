@@ -45,3 +45,9 @@ func (r *repository) ListByProjectID(projID id.Int) ([]apikey.APIKey, error) {
 	err := r.db.Where("project_id = ?", projID).Find(&apiKeys).Error
 	return apiKeys, err
 }
+
+func (r *repository) FindByPublicID(publicID id.Hash) (*apikey.APIKey, error) {
+	var ak apikey.APIKey
+	err := r.db.Where("public_id = ?", publicID).First(&ak).Error
+	return &ak, err
+}

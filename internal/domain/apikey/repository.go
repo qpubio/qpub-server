@@ -21,4 +21,7 @@ type Repository interface {
 
 	// ListByProjectID retrieves API keys by their project ID
 	ListByProjectID(projID id.Int) ([]APIKey, error)
+
+	// FindByPublicID retrieves an API key by its public hash ID
+	FindByPublicID(publicID id.Hash) (*APIKey, error)
 }

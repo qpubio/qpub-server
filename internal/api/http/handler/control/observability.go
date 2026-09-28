@@ -46,8 +46,12 @@ func (h *Handler) ListTenants(c *gin.Context) {
 	}
 	out := make([]gin.H, 0, len(tenants))
 	for _, t := range tenants {
+		pid := t.PublicID
+		if pid == "" {
+			pid = h.tenantPublicID(t.ID)
+		}
 		out = append(out, gin.H{
-			"id":         t.ID,
+			"id":         pid,
 			"status":     t.Status,
 			"created_at": t.CreatedAt,
 		})
@@ -59,7 +63,7 @@ func (h *Handler) ListTenants(c *gin.Context) {
 }
 
 func (h *Handler) GetTenantStats(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -74,7 +78,7 @@ func (h *Handler) GetTenantStats(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"tenant_id":    tenantID,
+		"tenant_id":    h.tenantPublicID(tenantID),
 		"instance_id":  h.instanceID,
 		"stats":        stats,
 		"collected_at": time.Now().UTC(),
@@ -82,7 +86,7 @@ func (h *Handler) GetTenantStats(c *gin.Context) {
 }
 
 func (h *Handler) ListConnections(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -118,7 +122,7 @@ func (h *Handler) ListConnections(c *gin.Context) {
 	for _, conn := range page {
 		item := gin.H{
 			"id":            conn.ID(),
-			"tenant_id":     conn.ProjectID(),
+			"tenant_id":     h.tenantPublicID(conn.ProjectID()),
 			"remote_addr":   conn.RemoteAddr(),
 			"user_agent":    conn.UserAgent(),
 			"state":         conn.State(),
@@ -142,7 +146,7 @@ func (h *Handler) ListConnections(c *gin.Context) {
 }
 
 func (h *Handler) ListChannels(c *gin.Context) {
-	tenantID, err := parseTenantID(c)
+	tenantID, err := h.resolveTenantID(c)
 	if err != nil {
 		response.BadRequest(c, "invalid tenant id")
 		return
@@ -164,15 +168,15 @@ func (h *Handler) ListChannels(c *gin.Context) {
 			continue
 		}
 		filtered = append(filtered, gin.H{
-			"id":                      ch.ID(),
-			"name":                    ch.RawName(),
-			"full_name":               ch.FullName(),
-			"tenant_id":               ch.ProjectID(),
-			"instance_id":             ch.InstanceID(),
-			"local_subscriptions":     ch.LocalSubscriptionCount(),
-			"is_active":               ch.IsActive(),
-			"created_at":              ch.CreatedAt(),
-			"last_activity":           ch.LastActivity(),
+			"id":                  ch.ID(),
+			"name":                ch.RawName(),
+			"full_name":           ch.FullName(),
+			"tenant_id":           h.tenantPublicID(ch.ProjectID()),
+			"instance_id":         ch.InstanceID(),
+			"local_subscriptions": ch.LocalSubscriptionCount(),
+			"is_active":           ch.IsActive(),
+			"created_at":          ch.CreatedAt(),
+			"last_activity":       ch.LastActivity(),
 		})
 	}
 	sort.Slice(filtered, func(i, j int) bool {

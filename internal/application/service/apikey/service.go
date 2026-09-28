@@ -98,3 +98,11 @@ func (s *Service) GetByIDs(akIDs []id.Int) ([]apikey.APIKey, error) {
 func (s *Service) ListByProjectID(projID id.Int) ([]apikey.APIKey, error) {
 	return s.repository.ListByProjectID(projID)
 }
+
+func (s *Service) GetByPublicID(publicID id.Hash) (apikey.APIKey, error) {
+	apik, err := s.repository.FindByPublicID(publicID)
+	if err != nil {
+		return apikey.APIKey{}, err
+	}
+	return *apik, nil
+}
