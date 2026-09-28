@@ -5,6 +5,18 @@ All notable changes to QPub Server will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.3.0] - 2026-09-28
+
+### Features
+
+- **Persisted tenant PublicIDs** — `tenants.public_id` (migration `2026092801_tenant_public_id`); control path `:tenantID` and JSON `id` / `tenant_id` / `project_id` are hash PublicIDs
+- **Observability control routes** — `GET /control/v1/server`, `GET /control/v1/tenants`, `GET .../stats`, `.../connections`, `.../channels`
+- API key path `:keyID` resolved by stored `public_id`
+
+### Changed
+
+- **Breaking (control API):** path tenant/key IDs are hash strings, not decimal ints. `POST /control/v1/tenants` still accepts hash string or JSON number; response `id` is always the stored hash. Platform sentinel remains `"0"`.
+
 ## [v1.2.3] - 2026-09-15
 
 ### Fixed

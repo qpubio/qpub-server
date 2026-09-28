@@ -20,6 +20,9 @@ type mockTenantRepo struct {
 func (m *mockTenantRepo) UpsertTenant(t tenant.Tenant) error                     { return nil }
 func (m *mockTenantRepo) UpdateTenant(t tenant.Tenant) error                     { return nil }
 func (m *mockTenantRepo) DeleteTenant(tenantID id.Int) error                     { return nil }
+func (m *mockTenantRepo) ListTenants(offset, limit int) ([]tenant.Tenant, int64, error) {
+	return nil, 0, nil
+}
 func (m *mockTenantRepo) ListDeleting(limit int) ([]tenant.Tenant, error)        { return nil, nil }
 func (m *mockTenantRepo) UpsertLimits(l tenant.Limits) error                     { return nil }
 func (m *mockTenantRepo) FindLimits(tenantID id.Int) (*tenant.Limits, error)     { return nil, nil }
@@ -30,6 +33,16 @@ func (m *mockTenantRepo) FindTenant(tenantID id.Int) (*tenant.Tenant, error) {
 		return nil, m.err
 	}
 	return m.tenant, nil
+}
+
+func (m *mockTenantRepo) FindByPublicID(publicID id.Hash) (*tenant.Tenant, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	if m.tenant != nil && m.tenant.PublicID == publicID {
+		return m.tenant, nil
+	}
+	return nil, nil
 }
 
 type mockQueueRepo struct {

@@ -49,7 +49,7 @@ Authenticate with `CONTROL_API_TOKEN` (`Authorization: Bearer …` or `X-Control
 | GET | `/health` | Health (no auth) |
 | GET | `/control/v1/server` | Instance identity (id, version, uptime) |
 | GET | `/control/v1/metrics` | Instance-wide realtime stats rollup |
-| POST | `/control/v1/tenants` | Ensure tenant `{ "id": <int> }` |
+| POST | `/control/v1/tenants` | Ensure tenant `{ "id": "<hash\|int>" }` → response `id` is hash |
 | GET | `/control/v1/tenants` | List tenants (paginated) |
 | GET | `/control/v1/tenants/:tenantID` | Get tenant |
 | DELETE | `/control/v1/tenants/:tenantID` | Delete tenant and its keys |
