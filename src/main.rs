@@ -1,0 +1,46 @@
+mod api;
+mod auth;
+mod config;
+mod ephemeral;
+mod id;
+mod pubsub;
+mod raft;
+
+use std::net::SocketAddr;
+
+use config::Config;
+
+// One thread so a publish cannot outrun subscriber writes and trip the byte cap on a live reader.
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    if let Err(err) = run().await {
+        eprintln!("qpub-server: {err}");
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let cfg = Config::from_env();
+    let state = api::AppState::new(cfg);
+    let control = tokio::net::TcpListener::bind(addr(state.cfg.port_control)).await?;
+    let rest = tokio::net::TcpListener::bind(addr(state.cfg.port_rest)).await?;
+    let websocket = tokio::net::TcpListener::bind(addr(state.cfg.port_websocket)).await?;
+    eprintln!(
+        "qpub-server listening control={} rest={} websocket={} control_auth={} hash_length={}",
+        control.local_addr()?,
+        rest.local_addr()?,
+        websocket.local_addr()?,
+        !state.cfg.control_token.is_empty(),
+        state.cfg.hash_length
+    );
+    tokio::try_join!(
+        axum::serve(control, api::control_router(state.clone())),
+        axum::serve(rest, api::rest_router()),
+        axum::serve(websocket, api::ws_router(state)),
+    )?;
+    Ok(())
+}
+
+fn addr(port: u16) -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], port))
+}

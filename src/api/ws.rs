@@ -1,0 +1,213 @@
+//! WebSocket probe. Frames on one socket are handled in arrival order.
+
+use std::sync::Arc;
+
+use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
+use axum::extract::{Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::Json;
+use axum::Router;
+use serde::Deserialize;
+use serde_json::json;
+use tokio::sync::mpsc::error::TryRecvError;
+use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::watch;
+
+use crate::api::protocol;
+use crate::auth::{self, Permission};
+use crate::id::{self, ProjectId};
+use crate::pubsub::{ConnIdx, ConnOut, Outbound, Session};
+
+use super::{health, AppState};
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/health", get(health))
+        .route("/v1", get(v1))
+        .with_state(state)
+}
+
+#[derive(Deserialize)]
+struct WsQuery {
+    api_key: Option<String>,
+    alias: Option<String>,
+}
+
+struct Authed {
+    project: ProjectId,
+    permission: Permission,
+    alias: String,
+}
+
+async fn v1(
+    State(app): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<WsQuery>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    match authenticate(&app, &headers, &query) {
+        Ok(authed) => ws
+            .on_upgrade(move |socket| handle(socket, app, authed))
+            .into_response(),
+        Err(response) => response,
+    }
+}
+
+fn authenticate(app: &AppState, headers: &HeaderMap, query: &WsQuery) -> Result<Authed, Response> {
+    let header = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| value.starts_with("Basic "));
+    let parts = if let Some(header) = header {
+        auth::parse_basic_authorization(header).map_err(|_| unauthorized())?
+    } else if let Some(key) = query.api_key.as_deref() {
+        auth::parse_api_key_query(key).map_err(|_| unauthorized())?
+    } else {
+        return Err(unauthorized());
+    };
+    let internal =
+        id::parse_hash_id(&parts.public_id, app.cfg.hash_length).map_err(|_| unauthorized())?;
+    let meta = app.meta.load();
+    let Some(key) = meta.key(internal) else {
+        return Err(unauthorized());
+    };
+    if key.secret != parts.secret || key.internal_id != internal {
+        return Err(unauthorized());
+    }
+    Ok(Authed {
+        project: key.tenant,
+        permission: key.permission.clone(),
+        alias: query.alias.clone().unwrap_or_default(),
+    })
+}
+
+fn unauthorized() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({"code": "UNAUTHORIZED", "message": "Invalid or missing API key"})),
+    )
+        .into_response()
+}
+
+async fn handle(socket: WebSocket, app: AppState, authed: Authed) {
+    let out = ConnOut::new();
+    let session = Arc::new(Session {
+        project: authed.project,
+        permission: authed.permission,
+        alias: authed.alias,
+        connection_id: app.hub.next_id(),
+        out: out.clone(),
+    });
+    let idx = app.hub.register(session.clone());
+    let Some(rx) = out.take_receiver() else {
+        return;
+    };
+    let _ = out.enqueue(protocol::connected(
+        session.connection_id.as_str(),
+        &session.alias,
+    ));
+    // One task owns the socket, so a write cannot lose its waker to a concurrent read.
+    let loop_out = out.clone();
+    let loop_app = app.clone();
+    let join =
+        tokio::spawn(async move { connection_loop(socket, loop_app, idx, loop_out, rx).await });
+    out.set_abort(join.abort_handle());
+    let _ = join.await;
+    app.hub.detach(idx);
+}
+
+async fn connection_loop(
+    mut socket: WebSocket,
+    app: AppState,
+    idx: ConnIdx,
+    out: ConnOut,
+    mut rx: UnboundedReceiver<Outbound>,
+) {
+    let mut closed = out.closed_rx();
+    loop {
+        if out.is_disconnected() {
+            break;
+        }
+        // Coalesce: write every frame already queued before reading the next one.
+        match rx.try_recv() {
+            Ok(item) => {
+                if !send_outbound(&mut socket, &out, item).await {
+                    out.disconnect();
+                    break;
+                }
+                continue;
+            }
+            Err(TryRecvError::Disconnected) => break,
+            Err(TryRecvError::Empty) => {}
+        }
+        enum Event {
+            Closed,
+            In(Option<Result<Message, axum::Error>>),
+            Out(Option<Outbound>),
+        }
+        let event = tokio::select! {
+            biased;
+            changed = closed.wait_for(|closed| *closed) => {
+                let _ = changed;
+                Event::Closed
+            }
+            incoming = socket.recv() => Event::In(incoming),
+            item = rx.recv() => Event::Out(item),
+        };
+        match event {
+            Event::Closed => break,
+            Event::Out(None) => break,
+            Event::Out(Some(item)) => {
+                if !send_outbound(&mut socket, &out, item).await {
+                    out.disconnect();
+                    break;
+                }
+            }
+            Event::In(Some(Ok(Message::Text(text)))) => {
+                app.hub.handle_text(idx, text.as_str());
+                // Subscribers write this frame before the next one is applied.
+                tokio::task::yield_now().await;
+            }
+            Event::In(Some(Ok(Message::Ping(payload)))) => out.enqueue_pong(payload.to_vec()),
+            Event::In(Some(Ok(Message::Close(_)))) | Event::In(Some(Err(_))) | Event::In(None) => {
+                break
+            }
+            Event::In(Some(Ok(_))) => {}
+        }
+    }
+}
+
+async fn send_outbound(socket: &mut WebSocket, out: &ConnOut, item: Outbound) -> bool {
+    let message = match item {
+        Outbound::Text(bytes) => {
+            let nbytes = bytes.len();
+            let Ok(text) = Utf8Bytes::try_from(bytes) else {
+                out.ack_written(nbytes);
+                return true;
+            };
+            (Message::Text(text), Some(nbytes))
+        }
+        Outbound::Pong(payload) => (Message::Pong(payload.into()), None),
+    };
+    let sent = tokio::select! {
+        biased;
+        () = until_closed(out.closed_rx()) => false,
+        result = socket.send(message.0) => result.is_ok(),
+    };
+    if sent {
+        if let Some(nbytes) = message.1 {
+            out.ack_written(nbytes);
+        }
+    }
+    sent
+}
+
+async fn until_closed(mut closed: watch::Receiver<bool>) {
+    while !*closed.borrow() {
+        if closed.changed().await.is_err() {
+            return;
+        }
+    }
+}

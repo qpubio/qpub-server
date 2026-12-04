@@ -1,0 +1,21 @@
+[package]
+name = "qpub-server"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "qpub-server"
+path = "src/main.rs"
+
+[dependencies]
+arc-swap = "1"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+bytes = "1"
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+slab = "0.4"
+time = { version = "0.3", features = ["formatting", "parsing"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync"] }

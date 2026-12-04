@@ -25,3 +25,6 @@ vendor/
 # Coverage
 coverage.out
 coverage.html
+
+# Rust
+/target
