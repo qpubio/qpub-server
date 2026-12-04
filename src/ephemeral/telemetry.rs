@@ -28,6 +28,32 @@ impl Telemetry {
         Self::default()
     }
 
+    fn row(&self, project: ProjectId) -> Arc<Counters> {
+        let mut projects = self.projects.lock().expect("telemetry");
+        projects
+            .entry(project)
+            .or_insert_with(|| Arc::new(Counters::default()))
+            .clone()
+    }
+
+    /// One accepted publish. `payload_bytes` is the inbound text frame.
+    pub fn record_publish(&self, project: ProjectId, payload_bytes: i64) {
+        let row = self.row(project);
+        row.msg_in.fetch_add(1, Ordering::Relaxed);
+        row.bw_in.fetch_add(payload_bytes, Ordering::Relaxed);
+    }
+
+    /// One delivered action-10 frame.
+    pub fn record_delivery(&self, project: ProjectId, frame_bytes: i64) {
+        let row = self.row(project);
+        row.msg_out.fetch_add(1, Ordering::Relaxed);
+        row.bw_out.fetch_add(frame_bytes, Ordering::Relaxed);
+    }
+
+    pub fn record_drop(&self, project: ProjectId) {
+        self.row(project).msg_drop.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub fn snapshot(&self, project: ProjectId) -> BTreeMap<String, i64> {
         let counters = self
             .projects

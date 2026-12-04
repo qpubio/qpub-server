@@ -7,6 +7,7 @@ use serde_json::Value;
 use slab::Slab;
 
 use crate::auth::Permission;
+use crate::ephemeral::telemetry::Telemetry;
 use crate::id::{ProjectId, Ulid, UlidGenerator};
 use crate::pubsub::conn::{ConnIdx, ConnOut};
 use crate::pubsub::sublist::Sublist;
@@ -26,14 +27,16 @@ pub struct Hub {
     sublist: Sublist,
     conns: Mutex<Slab<Arc<Session>>>,
     ids: Mutex<UlidGenerator>,
+    telemetry: Arc<Telemetry>,
 }
 
 impl Hub {
-    pub fn new() -> Self {
+    pub fn new(telemetry: Arc<Telemetry>) -> Self {
         Self {
             sublist: Sublist::new(),
             conns: Mutex::new(Slab::new()),
             ids: Mutex::new(UlidGenerator::new()),
+            telemetry,
         }
     }
 
@@ -82,7 +85,7 @@ impl Hub {
         match action {
             4 => self.on_subscribe(idx, &value),
             6 => self.on_unsubscribe(idx, &value),
-            8 => self.on_publish(idx, &value),
+            8 => self.on_publish(idx, &value, text.len()),
             12 => self.on_ping(idx, &value),
             13 => {}
             other => self.send(
@@ -160,7 +163,7 @@ impl Hub {
         }
     }
 
-    fn on_publish(&self, idx: ConnIdx, value: &Value) {
+    fn on_publish(&self, idx: ConnIdx, value: &Value, inbound_bytes: usize) {
         let Some(channel) = value.get("channel").and_then(|c| c.as_str()) else {
             self.send(
                 idx,
@@ -202,8 +205,14 @@ impl Hub {
                 .filter_map(|target| conns.get(target.0 as usize).cloned())
                 .collect::<Vec<_>>()
         };
+        self.telemetry
+            .record_publish(session.project, inbound_bytes as i64);
+        let frame_bytes = broadcast.len() as i64;
         for subscriber in subscribers {
-            let _ = subscriber.out.enqueue(broadcast.clone());
+            match subscriber.out.enqueue(broadcast.clone()) {
+                Ok(()) => self.telemetry.record_delivery(session.project, frame_bytes),
+                Err(_) => self.telemetry.record_drop(session.project),
+            }
         }
         let _ = session.out.enqueue(ack);
     }
@@ -230,7 +239,7 @@ impl Hub {
 
 impl Default for Hub {
     fn default() -> Self {
-        Self::new()
+        Self::new(Arc::new(Telemetry::new()))
     }
 }
 

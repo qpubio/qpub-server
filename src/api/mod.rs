@@ -29,11 +29,12 @@ impl AppState {
     pub fn new(cfg: Config) -> Self {
         let meta = MetaStore::new(cfg.hash_length);
         let instance_id = UlidGenerator::new().generate();
+        let telemetry = Arc::new(Telemetry::new());
         Self {
             cfg,
             meta,
-            telemetry: Arc::new(Telemetry::new()),
-            hub: Arc::new(Hub::new()),
+            hub: Arc::new(Hub::new(Arc::clone(&telemetry))),
+            telemetry,
             instance_id,
         }
     }

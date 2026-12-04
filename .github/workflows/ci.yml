@@ -2,12 +2,15 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, rewrite/rust-engine]
   push:
-    branches: [main]
+    branches: [main, rewrite/rust-engine]
 
 jobs:
   test:
+    if: |
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && github.base_ref == 'main')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -21,3 +24,27 @@ jobs:
 
       - name: Run tests
         run: go test ./...
+
+  rust:
+    if: |
+      (github.event_name == 'push' && github.ref == 'refs/heads/rewrite/rust-engine') ||
+      (github.event_name == 'pull_request' && github.base_ref == 'rewrite/rust-engine')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test the engine
+        run: cargo test
+
+      - name: Contract tests
+        run: tests/contract/run.sh rust
