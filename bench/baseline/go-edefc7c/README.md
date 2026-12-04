@@ -130,6 +130,8 @@ SERVER_ENV="$PWD/profile/ws-tail-loglevel/server-logerror.env" RAW_DIR="$PWD/.ru
 
 After the drain, the queue scenario reads `GET /control/v1/tenants/:id/queues/:queue/jobs/counts` into `server_job_counts`. The bench queue completes 21,000 jobs, 20,000 measured and 1,000 warmup. `db-jobs.txt` is written for the Go engine. `summarize` prints the Postgres table only when a run recorded Postgres counters.
 
+`qpub-bench gate <baseline-raw> <run-raw>` prints one line per cell. A throughput cell fails when the candidate median is below the baseline minimum. A latency cell fails when the median is above the baseline maximum. Lost deliveries fail when any run is above zero. The same command also fails a run with duplicate deliveries, duplicate pulls, unpulled jobs, subscribe retries, an incomplete run, or a server error line.
+
 ## Layout
 
 - `harness/` is the load generator, `qpub-bench`. It is a separate Go module that speaks only the public WebSocket, REST, and control protocols, so it can measure any server implementation.
