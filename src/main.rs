@@ -3,6 +3,7 @@ mod auth;
 mod config;
 mod ephemeral;
 mod id;
+mod pubsub;
 mod raft;
 
 use std::net::SocketAddr;
@@ -32,9 +33,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         state.cfg.hash_length
     );
     tokio::try_join!(
-        axum::serve(control, api::control_router(state)),
+        axum::serve(control, api::control_router(state.clone())),
         axum::serve(rest, api::rest_router()),
-        axum::serve(websocket, api::ws_router()),
+        axum::serve(websocket, api::ws_router(state)),
     )?;
     Ok(())
 }

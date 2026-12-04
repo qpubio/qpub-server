@@ -31,6 +31,7 @@ pub struct Ulid(String);
 #[derive(Debug, PartialEq, Eq)]
 pub enum IdError {
     InvalidHash,
+    #[allow(dead_code)] // returned by Ulid::to_bytes, which the vectors call
     InvalidUlid,
 }
 
@@ -64,6 +65,7 @@ impl Ulid {
         Ulid(URL_SAFE_NO_PAD.encode(bytes))
     }
 
+    #[allow(dead_code)] // vector tests round-trip through this
     pub fn to_bytes(&self) -> Result<[u8; 16], IdError> {
         let raw = URL_SAFE_NO_PAD
             .decode(self.0.as_bytes())

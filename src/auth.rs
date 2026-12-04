@@ -99,10 +99,12 @@ pub fn permission_from_json(data: &[u8]) -> Result<Permission, AuthError> {
     })
 }
 
+#[allow(dead_code)] // exercised by unit tests; the socket path uses Permission directly
 pub fn can_subscribe(data: &[u8], resource: &str) -> Result<bool, AuthError> {
     Ok(permission_from_json(data)?.allows_subscribe(resource))
 }
 
+#[allow(dead_code)] // exercised by unit tests; the socket path uses Permission directly
 pub fn can_publish(data: &[u8], resource: &str) -> Result<bool, AuthError> {
     Ok(permission_from_json(data)?.allows_publish(resource))
 }

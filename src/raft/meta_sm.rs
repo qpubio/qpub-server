@@ -23,7 +23,6 @@ pub struct Tenant {
 
 #[derive(Clone, Debug)]
 pub struct Limits {
-    pub tenant_id: ProjectId,
     pub inbound_per_second: i64,
     pub outbound_per_second: i64,
     pub updated_at: String,
@@ -121,6 +120,7 @@ impl Meta {
         }
     }
 
+    #[allow(dead_code)] // unit test asserts a single tenant remains
     pub fn len(&self) -> usize {
         self.tenants.len()
     }
@@ -191,7 +191,6 @@ fn set_limits(
         return Err(ApplyError::UnknownTenant);
     }
     let limits = Limits {
-        tenant_id: id,
         inbound_per_second,
         outbound_per_second,
         updated_at: now_rfc3339(),
