@@ -1,0 +1,43 @@
+File: qpub-server
+Type: delay
+Time: 2026-12-04 12:17:30 +0330
+Duration: 10.01s, Total samples = 40.34s (403.11%)
+Showing nodes accounting for 40.28s, 99.83% of 40.34s total
+Dropped 377 nodes (cum <= 0.20s)
+Showing top 35 nodes out of 90
+      flat  flat%   sum%        cum   cum%
+    34.02s 84.32% 84.32%     34.02s 84.33%  sync.(*Mutex).Unlock (partial-inline)
+     3.20s  7.93% 92.25%      3.20s  7.93%  runtime.unlock (partial-inline)
+     3.06s  7.59% 99.83%      9.39s 23.28%  sync.(*RWMutex).Unlock
+         0     0% 99.83%      4.47s 11.07%  context.(*cancelCtx).Done
+         0     0% 99.83%      0.34s  0.85%  database/sql.(*DB).addDep
+         0     0% 99.83%      4.46s 11.06%  database/sql.(*DB).beginDC.gowrap1
+         0     0% 99.83%      0.41s  1.01%  database/sql.(*DB).putConn
+         0     0% 99.83%      0.86s  2.12%  database/sql.(*DB).retry
+         0     0% 99.83%      0.65s  1.61%  database/sql.(*Stmt).QueryContext
+         0     0% 99.83%      0.65s  1.61%  database/sql.(*Stmt).QueryContext.func1
+         0     0% 99.83%      0.27s  0.68%  database/sql.(*Stmt).connStmt
+         0     0% 99.83%      0.36s  0.89%  database/sql.(*Tx).Commit
+         0     0% 99.83%      4.47s 11.08%  database/sql.(*Tx).awaitDone
+         0     0% 99.83%      0.32s  0.79%  database/sql.(*Tx).close (inline)
+         0     0% 99.83%      0.41s  1.01%  database/sql.(*driverConn).releaseConn
+         0     0% 99.83%     12.29s 30.46%  github.com/gin-gonic/gin.(*Context).Next (partial-inline)
+         0     0% 99.83%     12.29s 30.46%  github.com/gin-gonic/gin.(*Engine).ServeHTTP
+         0     0% 99.83%     12.29s 30.46%  github.com/gin-gonic/gin.(*Engine).handleHTTPRequest
+         0     0% 99.83%     12.29s 30.45%  github.com/gin-gonic/gin.CustomRecoveryWithWriter.func1
+         0     0% 99.83%     12.29s 30.46%  github.com/gin-gonic/gin.LoggerWithConfig.func1
+         0     0% 99.83%      0.38s  0.94%  github.com/nats-io/nats%2ego.(*Conn).RequestMsgWithContext
+         0     0% 99.83%      0.37s  0.92%  github.com/nats-io/nats%2ego.(*Conn).createNewRequestAndSend
+         0     0% 99.83%      2.39s  5.92%  github.com/nats-io/nats%2ego.(*Conn).flusher
+         0     0% 99.83%      2.39s  5.92%  github.com/nats-io/nats%2ego.(*Conn).processConnectInit.gowrap3
+         0     0% 99.83%      0.38s  0.94%  github.com/nats-io/nats%2ego.(*Conn).requestWithContext
+         0     0% 99.83%      0.26s  0.65%  github.com/nats-io/nats%2ego.(*Conn).subscribeLocked.gowrap1
+         0     0% 99.83%      0.26s  0.65%  github.com/nats-io/nats%2ego.(*Conn).waitForMsgs
+         0     0% 99.83%      0.38s  0.94%  github.com/nats-io/nats%2ego.(*js).Publish
+         0     0% 99.83%      0.38s  0.94%  github.com/nats-io/nats%2ego.(*js).PublishMsg
+         0     0% 99.83%      2.74s  6.80%  github.com/qpubio/qpub-server/internal/api/http/handler/queue/job.(*Handler).Enqueue
+         0     0% 99.83%      2.49s  6.17%  github.com/qpubio/qpub-server/internal/api/http/handler/queue/job.(*Handler).Enqueue-fm
+         0     0% 99.83%      0.26s  0.64%  github.com/qpubio/qpub-server/internal/api/http/middleware/auth.tryAPIKeyAuth
+         0     0% 99.83%         3s  7.44%  github.com/qpubio/qpub-server/internal/api/http/routes/rest.SetupRoutes.APIKeyOrTokenAuth.func4
+         0     0% 99.83%      0.26s  0.64%  github.com/qpubio/qpub-server/internal/application/service/apikey.(*Service).Get
+         0     0% 99.83%      0.26s  0.64%  github.com/qpubio/qpub-server/internal/application/service/auth/apikey.(*Service).Authenticate

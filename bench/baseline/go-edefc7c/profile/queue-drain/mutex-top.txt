@@ -1,0 +1,43 @@
+File: qpub-server
+Type: delay
+Time: 2026-12-04 12:19:45 +0330
+Duration: 10.02s, Total samples = 3562.89ms (35.56%)
+Showing nodes accounting for 3562.47ms, 100% of 3562.89ms total
+Dropped 169 nodes (cum <= 17.81ms)
+Showing top 35 nodes out of 65
+      flat  flat%   sum%        cum   cum%
+ 3055.72ms 85.77% 85.77%  3055.72ms 85.77%  sync.(*Mutex).Unlock (partial-inline)
+  502.66ms 14.11% 99.87%   502.66ms 14.11%  runtime.unlock (inline)
+    4.09ms  0.11%   100%    24.54ms  0.69%  sync.(*RWMutex).Unlock
+         0     0%   100%    45.05ms  1.26%  database/sql.(*DB).addDep
+         0     0%   100%    37.78ms  1.06%  database/sql.(*DB).removeDep
+         0     0%   100%    51.31ms  1.44%  database/sql.(*DB).retry
+         0     0%   100%    44.64ms  1.25%  database/sql.(*Rows).Close
+         0     0%   100%    44.64ms  1.25%  database/sql.(*Rows).close
+         0     0%   100%    51.28ms  1.44%  database/sql.(*Stmt).QueryContext
+         0     0%   100%    51.28ms  1.44%  database/sql.(*Stmt).QueryContext.func1
+         0     0%   100%    44.64ms  1.25%  database/sql.(*Stmt).QueryContext.func1.1
+         0     0%   100%  2322.59ms 65.19%  github.com/gin-gonic/gin.(*Context).Next (partial-inline)
+         0     0%   100%  2322.59ms 65.19%  github.com/gin-gonic/gin.(*Engine).ServeHTTP
+         0     0%   100%  2322.59ms 65.19%  github.com/gin-gonic/gin.(*Engine).handleHTTPRequest
+         0     0%   100%  2322.59ms 65.19%  github.com/gin-gonic/gin.CustomRecoveryWithWriter.func1
+         0     0%   100%  2322.59ms 65.19%  github.com/gin-gonic/gin.LoggerWithConfig.func1
+         0     0%   100%    21.53ms   0.6%  github.com/qpubio/qpub-server/internal/api/http/handler/queue/pull.(*Handler).Ack
+         0     0%   100%  1442.75ms 40.49%  github.com/qpubio/qpub-server/internal/api/http/handler/queue/pull.(*Handler).Pull
+         0     0%   100%  1439.28ms 40.40%  github.com/qpubio/qpub-server/internal/api/http/handler/queue/pull.(*Handler).Pull-fm
+         0     0%   100%    48.12ms  1.35%  github.com/qpubio/qpub-server/internal/api/http/middleware/auth.tryAPIKeyAuth
+         0     0%   100%  1512.40ms 42.45%  github.com/qpubio/qpub-server/internal/api/http/routes/rest.SetupRoutes.APIKeyOrTokenAuth.func4
+         0     0%   100%    48.12ms  1.35%  github.com/qpubio/qpub-server/internal/application/service/apikey.(*Service).Get
+         0     0%   100%    48.12ms  1.35%  github.com/qpubio/qpub-server/internal/application/service/auth/apikey.(*Service).Authenticate
+         0     0%   100%   707.55ms 19.86%  github.com/qpubio/qpub-server/internal/application/service/messaging/broker.(*Service).ListenToChannel
+         0     0%   100%   746.75ms 20.96%  github.com/qpubio/qpub-server/internal/application/service/messaging/publication.(*Service).Publish
+         0     0%   100%   746.75ms 20.96%  github.com/qpubio/qpub-server/internal/application/service/messaging/router.(*Service).EnsureChannelListening
+         0     0%   100%   746.75ms 20.96%  github.com/qpubio/qpub-server/internal/application/service/messaging/router.(*Service).PublishInbound
+         0     0%   100%   746.75ms 20.96%  github.com/qpubio/qpub-server/internal/application/service/project/log/broadcast.(*Service).PublishLog.func1
+         0     0%   100%    21.53ms   0.6%  github.com/qpubio/qpub-server/internal/application/service/queue/router.(*Service).Ack
+         0     0%   100%  1442.75ms 40.49%  github.com/qpubio/qpub-server/internal/application/service/queue/router.(*Service).Dequeue
+         0     0%   100%  1436.15ms 40.31%  github.com/qpubio/qpub-server/internal/application/service/queue/router.(*Service).Dequeue.func1
+         0     0%   100%  1429.97ms 40.14%  github.com/qpubio/qpub-server/internal/application/service/queue/router.(*Service).touchRegisteredWorker
+         0     0%   100%  1429.97ms 40.14%  github.com/qpubio/qpub-server/internal/application/service/queue/worker.(*Service).Heartbeat
+         0     0%   100%  2322.59ms 65.19%  github.com/qpubio/qpub-server/internal/bootstrap.(*App).setupHTTPServers.CORS.func2
+         0     0%   100%  2322.59ms 65.19%  github.com/qpubio/qpub-server/internal/bootstrap.(*App).setupHTTPServers.Logger.func5

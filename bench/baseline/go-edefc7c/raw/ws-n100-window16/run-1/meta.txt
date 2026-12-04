@@ -1,0 +1,14 @@
+scenario ws-n100-window16
+run 1
+command qpub-bench ws -subs 100 -mode window -window 16 -warmup 5s -duration 30s
+started 2026-12-04T09:49:15Z
+uptime 13:19  up 3 days, 20:07, 3 users, load averages: 27.12 22.06 20.99
+top CPU consumers before the run:
+314.5 /Applications/V2Box.app/Contents/PlugIns/PacketTunnel.appex/Contents/MacOS/PacketTunnel
+ 35.4 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+ 20.4 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  8.6 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/Support/fseventsd
+  8.5 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Renderer).app/Contents/MacOS/Cursor Helper (Renderer)
+  7.9 Cursor Helper (Plugin): extension-host (user) qpub-server [5-67]
+  7.7 postgres: qpub qpub 127.0.0.1(50352) idle
+  5.4 /System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared

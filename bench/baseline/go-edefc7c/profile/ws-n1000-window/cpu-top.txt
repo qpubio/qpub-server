@@ -1,0 +1,43 @@
+File: qpub-server
+Type: cpu
+Time: 2026-12-04 12:15:56 +0330
+Duration: 10.11s, Total samples = 20.58s (203.48%)
+Showing nodes accounting for 19.28s, 93.68% of 20.58s total
+Dropped 216 nodes (cum <= 0.10s)
+Showing top 35 nodes out of 131
+      flat  flat%   sum%        cum   cum%
+    14.45s 70.21% 70.21%     14.45s 70.21%  syscall.rawsyscalln
+     1.77s  8.60% 78.81%      1.77s  8.60%  runtime.usleep
+     0.92s  4.47% 83.28%      0.92s  4.47%  runtime.kevent
+     0.48s  2.33% 85.62%      0.48s  2.33%  runtime.pthread_cond_wait
+     0.43s  2.09% 87.71%      0.43s  2.09%  runtime.pthread_cond_signal
+     0.37s  1.80% 89.50%      0.39s  1.90%  runtime.nanotime1
+     0.19s  0.92% 90.43%      0.19s  0.92%  runtime.pthread_kill
+     0.08s  0.39% 90.82%      0.13s  0.63%  runtime.scanObject
+     0.07s  0.34% 91.16%      0.11s  0.53%  runtime.mapaccess2_faststr
+     0.06s  0.29% 91.45%      0.58s  2.82%  internal/sync.(*Mutex).lockSlow
+     0.06s  0.29% 91.74%      0.11s  0.53%  runtime.pcvalue
+     0.04s  0.19% 91.93%      0.11s  0.53%  runtime.(*lfstack).pop
+     0.03s  0.15% 92.08%      0.13s  0.63%  runtime.fpTracebackPartialExpand
+     0.03s  0.15% 92.23%      0.14s  0.68%  runtime.getempty
+     0.03s  0.15% 92.37%      0.23s  1.12%  runtime.scanframeworker
+     0.03s  0.15% 92.52%      0.37s  1.80%  runtime.unlock2
+     0.02s 0.097% 92.61%      0.42s  2.04%  github.com/qpubio/qpub-server/internal/application/service/messaging/router.(*Service).flushSubscriptionBuffer
+     0.02s 0.097% 92.71%      0.14s  0.68%  runtime.mallocgcSmallScanNoHeader
+     0.02s 0.097% 92.81%      0.40s  1.94%  runtime.markroot
+     0.02s 0.097% 92.91%      0.20s  0.97%  runtime.selectgo
+     0.02s 0.097% 93.00%      0.62s  3.01%  runtime.semacquire1
+     0.01s 0.049% 93.05%     13.85s 67.30%  github.com/gorilla/websocket.(*messageWriter).flushFrame
+     0.01s 0.049% 93.10%     15.61s 75.85%  github.com/qpubio/qpub-server/internal/application/service/messaging/egress.(*Pipeline).deliver
+     0.01s 0.049% 93.15%      0.35s  1.70%  github.com/qpubio/qpub-server/internal/application/service/messaging/egress.(*Registry).Enqueue
+     0.01s 0.049% 93.20%      1.34s  6.51%  github.com/qpubio/qpub-server/internal/application/service/messaging/router.(*Service).OnBrokerMessage
+     0.01s 0.049% 93.25%      0.82s  3.98%  github.com/qpubio/qpub-server/internal/application/service/messaging/router.(*Service).deliverToSubscriber
+     0.01s 0.049% 93.29%      0.38s  1.85%  github.com/qpubio/qpub-server/internal/application/service/messaging/session.(*Service).Deliver
+     0.01s 0.049% 93.34%      0.63s  3.06%  github.com/qpubio/qpub-server/internal/shared/id.(*Generator).NewULID
+     0.01s 0.049% 93.39%      0.67s  3.26%  internal/sync.(*Mutex).Unlock (inline)
+     0.01s 0.049% 93.44%      0.66s  3.21%  internal/sync.(*Mutex).unlockSlow
+     0.01s 0.049% 93.49%      2.18s 10.59%  runtime.findRunnable
+     0.01s 0.049% 93.54%      0.24s  1.17%  runtime.gcDrainN
+     0.01s 0.049% 93.59%      0.45s  2.19%  runtime.mallocgc
+     0.01s 0.049% 93.63%      2.28s 11.08%  runtime.schedule
+     0.01s 0.049% 93.68%      0.97s  4.71%  runtime.stealWork

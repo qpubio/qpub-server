@@ -1,0 +1,5 @@
+commit edefc7c936dee085ce0c171a0c671627700a44d7
+server source changes vs commit, outside bench/ (empty means none):
+go go1.26.4 darwin/arm64
+host Apple M2 Pro, 10 cores, 16 GiB, macOS 14.6.1
+deps postgres (PostgreSQL) 14.18 (Homebrew), Redis server v=7.2.1, nats-server nats-server: v2.10.29

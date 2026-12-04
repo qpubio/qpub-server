@@ -1,0 +1,43 @@
+File: qpub-server
+Type: delay
+Time: 2026-12-04 12:17:30 +0330
+Duration: 10.01s, Total samples = 234.45s (2342.88%)
+Showing nodes accounting for 233.94s, 99.78% of 234.45s total
+Dropped 210 nodes (cum <= 1.17s)
+Showing top 35 nodes out of 71
+      flat  flat%   sum%        cum   cum%
+    93.94s 40.07% 40.07%     93.94s 40.07%  runtime.selectgo
+    51.48s 21.96% 62.03%     51.48s 21.96%  runtime.chanrecv1
+    43.95s 18.75% 80.78%     43.95s 18.75%  sync.(*Mutex).Lock (inline)
+    21.47s  9.16% 89.94%     21.48s  9.16%  sync.(*Cond).Wait
+    19.44s  8.29% 98.23%     19.44s  8.29%  runtime.chanrecv2
+     3.57s  1.52% 99.75%      3.57s  1.52%  sync.(*RWMutex).RLock (inline)
+     0.07s 0.031% 99.78%      7.76s  3.31%  sync.(*RWMutex).Lock
+         0     0% 99.78%      4.40s  1.88%  context.(*cancelCtx).Done
+         0     0% 99.78%     51.48s 21.96%  database/sql.(*DB).beginDC.gowrap1
+         0     0% 99.78%      4.82s  2.06%  database/sql.(*Tx).Commit
+         0     0% 99.78%     51.48s 21.96%  database/sql.(*Tx).awaitDone
+         0     0% 99.78%     43.23s 18.44%  github.com/gin-gonic/gin.(*Context).Next (partial-inline)
+         0     0% 99.78%     43.25s 18.45%  github.com/gin-gonic/gin.(*Engine).ServeHTTP
+         0     0% 99.78%     43.23s 18.44%  github.com/gin-gonic/gin.(*Engine).handleHTTPRequest
+         0     0% 99.78%     43.18s 18.42%  github.com/gin-gonic/gin.CustomRecoveryWithWriter.func1
+         0     0% 99.78%     43.23s 18.44%  github.com/gin-gonic/gin.LoggerWithConfig.func1
+         0     0% 99.78%        26s 11.09%  github.com/jackc/pgx/v5/pgconn/internal/ctxwatch.(*ContextWatcher).Watch.func1
+         0     0% 99.78%      1.65s   0.7%  github.com/nats-io/nats%2ego.(*Conn).IsConnected
+         0     0% 99.78%     19.93s  8.50%  github.com/nats-io/nats%2ego.(*Conn).RequestMsgWithContext
+         0     0% 99.78%      9.35s  3.99%  github.com/nats-io/nats%2ego.(*Conn).flusher
+         0     0% 99.78%      9.35s  3.99%  github.com/nats-io/nats%2ego.(*Conn).processConnectInit.gowrap3
+         0     0% 99.78%     19.93s  8.50%  github.com/nats-io/nats%2ego.(*Conn).requestWithContext
+         0     0% 99.78%     19.12s  8.15%  github.com/nats-io/nats%2ego.(*Conn).subscribeLocked.gowrap1
+         0     0% 99.78%      1.51s  0.65%  github.com/nats-io/nats%2ego.(*Conn).useOldRequestStyle
+         0     0% 99.78%     19.12s  8.15%  github.com/nats-io/nats%2ego.(*Conn).waitForMsgs
+         0     0% 99.78%     19.93s  8.50%  github.com/nats-io/nats%2ego.(*js).Publish
+         0     0% 99.78%     19.93s  8.50%  github.com/nats-io/nats%2ego.(*js).PublishMsg
+         0     0% 99.78%     26.63s 11.36%  github.com/qpubio/qpub-server/internal/api/http/handler/queue/job.(*Handler).Enqueue
+         0     0% 99.78%     26.63s 11.36%  github.com/qpubio/qpub-server/internal/api/http/handler/queue/job.(*Handler).Enqueue-fm
+         0     0% 99.78%     26.88s 11.47%  github.com/qpubio/qpub-server/internal/api/http/routes/rest.SetupRoutes.APIKeyOrTokenAuth.func4
+         0     0% 99.78%     21.24s  9.06%  github.com/qpubio/qpub-server/internal/application/service/messaging/broker.(*Service).ListenToChannel
+         0     0% 99.78%     22.10s  9.43%  github.com/qpubio/qpub-server/internal/application/service/messaging/publication.(*Service).Publish
+         0     0% 99.78%     21.51s  9.18%  github.com/qpubio/qpub-server/internal/application/service/messaging/router.(*Service).EnsureChannelListening
+         0     0% 99.78%     22.10s  9.43%  github.com/qpubio/qpub-server/internal/application/service/messaging/router.(*Service).PublishInbound
+         0     0% 99.78%      9.90s  4.22%  github.com/qpubio/qpub-server/internal/application/service/messaging/telemetry/snapshot.(*Service).syncLoop

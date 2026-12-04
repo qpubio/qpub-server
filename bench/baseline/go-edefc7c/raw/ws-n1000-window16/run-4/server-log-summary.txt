@@ -1,0 +1,3 @@
+server stdout lines    68028
+server error lines 0
+first error lines:

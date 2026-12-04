@@ -1,0 +1,42 @@
+UPDATE 20000
+ status  | count 
+---------+-------
+ pending | 20000
+(1 row)
+
+BEGIN
+                                                                                                 QUERY PLAN                                                                                                  
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Update on jobs j  (cost=2371.85..2379.89 rows=1 width=141) (actual time=10.840..10.842 rows=1 loops=1)
+   Buffers: shared hit=1742
+   ->  Nested Loop  (cost=2371.85..2379.89 rows=1 width=141) (actual time=10.649..10.651 rows=1 loops=1)
+         Buffers: shared hit=1402
+         ->  Subquery Scan on selected  (cost=2371.56..2371.58 rows=1 width=70) (actual time=10.642..10.643 rows=1 loops=1)
+               Buffers: shared hit=1398
+               ->  Limit  (cost=2371.56..2371.57 rows=1 width=45) (actual time=10.638..10.639 rows=1 loops=1)
+                     Buffers: shared hit=1398
+                     InitPlan 1 (returns $0)
+                       ->  Limit  (cost=0.00..0.05 rows=1 width=8) (actual time=0.001..0.002 rows=1 loops=1)
+                             Buffers: shared hit=2
+                             ->  Seq Scan on jobs jobs_1  (cost=0.00..1842.78 rows=36062 width=8) (actual time=0.001..0.001 rows=1 loops=1)
+                                   Filter: (queue_name = 'bench'::text)
+                                   Buffers: shared hit=2
+                     ->  LockRows  (cost=2371.51..2791.78 rows=33622 width=45) (actual time=10.637..10.638 rows=1 loops=1)
+                           Buffers: shared hit=1398
+                           ->  Sort  (cost=2371.51..2455.56 rows=33622 width=45) (actual time=10.626..10.626 rows=1 loops=1)
+                                 Sort Key: jobs.schedule_at NULLS FIRST, jobs.created_at
+                                 Sort Method: quicksort  Memory: 2331kB
+                                 Buffers: shared hit=1397
+                                 ->  Seq Scan on jobs  (cost=0.00..2203.39 rows=33622 width=45) (actual time=0.005..3.265 rows=20000 loops=1)
+                                       Filter: ((status = ANY ('{pending,scheduled}'::text[])) AND (project_id = $0) AND (queue_name = 'bench'::text) AND ((schedule_at IS NULL) OR (schedule_at <= now())))
+                                       Buffers: shared hit=1394
+         ->  Index Scan using jobs_pkey on jobs j  (cost=0.29..8.31 rows=1 width=37) (actual time=0.005..0.005 rows=1 loops=1)
+               Index Cond: (id = selected.id)
+               Buffers: shared hit=4
+ Planning:
+   Buffers: shared hit=128
+ Planning Time: 0.277 ms
+ Execution Time: 10.906 ms
+(30 rows)
+
+ROLLBACK

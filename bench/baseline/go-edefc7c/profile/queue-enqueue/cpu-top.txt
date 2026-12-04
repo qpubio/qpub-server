@@ -1,0 +1,43 @@
+File: qpub-server
+Type: cpu
+Time: 2026-12-04 12:17:20 +0330
+Duration: 10.14s, Total samples = 12.25s (120.87%)
+Showing nodes accounting for 11.42s, 93.22% of 12.25s total
+Dropped 304 nodes (cum <= 0.06s)
+Showing top 35 nodes out of 235
+      flat  flat%   sum%        cum   cum%
+     9.64s 78.69% 78.69%      9.64s 78.69%  syscall.rawsyscalln
+     0.62s  5.06% 83.76%      0.62s  5.06%  runtime.kevent
+     0.39s  3.18% 86.94%      0.39s  3.18%  runtime.usleep
+     0.22s  1.80% 88.73%      0.22s  1.80%  runtime.pthread_cond_wait
+     0.10s  0.82% 89.55%      0.10s  0.82%  runtime.madvise
+     0.10s  0.82% 90.37%      0.10s  0.82%  runtime.pthread_cond_signal
+     0.09s  0.73% 91.10%      0.09s  0.73%  runtime.pthread_kill
+     0.09s  0.73% 91.84%      0.12s  0.98%  runtime.tryDeferToSpanScan
+     0.04s  0.33% 92.16%      0.32s  2.61%  runtime.lock2
+     0.04s  0.33% 92.49%      0.12s  0.98%  runtime.unlock2
+     0.03s  0.24% 92.73%      0.08s  0.65%  runtime.wbBufFlush1
+     0.02s  0.16% 92.90%      0.14s  1.14%  runtime.bgsweep
+     0.02s  0.16% 93.06%      0.11s   0.9%  runtime.mallocgcSmallScanNoHeader
+     0.01s 0.082% 93.14%      2.53s 20.65%  database/sql.(*Stmt).QueryContext.func1
+     0.01s 0.082% 93.22%      0.24s  1.96%  gorm.io/gorm.Scan
+         0     0% 93.22%      0.21s  1.71%  bufio.(*Reader).Peek
+         0     0% 93.22%      0.21s  1.71%  bufio.(*Reader).fill
+         0     0% 93.22%      0.14s  1.14%  bufio.(*Writer).Flush
+         0     0% 93.22%      1.11s  9.06%  database/sql.(*DB).BeginTx
+         0     0% 93.22%      1.11s  9.06%  database/sql.(*DB).BeginTx.func1
+         0     0% 93.22%      1.11s  9.06%  database/sql.(*DB).begin
+         0     0% 93.22%      0.85s  6.94%  database/sql.(*DB).beginDC
+         0     0% 93.22%      0.85s  6.94%  database/sql.(*DB).beginDC.func1
+         0     0% 93.22%      0.49s  4.00%  database/sql.(*DB).conn
+         0     0% 93.22%      0.31s  2.53%  database/sql.(*DB).putConn
+         0     0% 93.22%      4.21s 34.37%  database/sql.(*DB).retry
+         0     0% 93.22%      0.19s  1.55%  database/sql.(*Rows).Close
+         0     0% 93.22%      0.18s  1.47%  database/sql.(*Rows).Next
+         0     0% 93.22%      0.19s  1.55%  database/sql.(*Rows).close
+         0     0% 93.22%      0.61s  4.98%  database/sql.(*Stmt).Close
+         0     0% 93.22%      0.57s  4.65%  database/sql.(*Stmt).ExecContext
+         0     0% 93.22%      0.57s  4.65%  database/sql.(*Stmt).ExecContext.func1
+         0     0% 93.22%      2.53s 20.65%  database/sql.(*Stmt).QueryContext
+         0     0% 93.22%      0.18s  1.47%  database/sql.(*Stmt).QueryContext.func1.1
+         0     0% 93.22%      0.40s  3.27%  database/sql.(*Stmt).connStmt

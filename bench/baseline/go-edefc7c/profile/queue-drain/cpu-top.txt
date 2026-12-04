@@ -1,0 +1,43 @@
+File: qpub-server
+Type: cpu
+Time: 2026-12-04 12:19:35 +0330
+Duration: 10.17s, Total samples = 2.88s (28.31%)
+Showing nodes accounting for 2.67s, 92.71% of 2.88s total
+Dropped 106 nodes (cum <= 0.01s)
+Showing top 35 nodes out of 234
+      flat  flat%   sum%        cum   cum%
+     1.74s 60.42% 60.42%      1.74s 60.42%  syscall.rawsyscalln
+     0.34s 11.81% 72.22%      0.34s 11.81%  runtime.kevent
+     0.21s  7.29% 79.51%      0.21s  7.29%  runtime.pthread_cond_wait
+     0.18s  6.25% 85.76%      0.18s  6.25%  runtime.pthread_cond_signal
+     0.04s  1.39% 87.15%      0.04s  1.39%  runtime.usleep
+     0.03s  1.04% 88.19%      0.03s  1.04%  runtime.tryDeferToSpanScan
+     0.02s  0.69% 88.89%      0.02s  0.69%  runtime.pthread_kill
+     0.02s  0.69% 89.58%      0.02s  0.69%  runtime.pthread_mutex_unlock
+     0.02s  0.69% 90.28%      0.02s  0.69%  runtime.scanblock
+     0.01s  0.35% 90.62%      0.05s  1.74%  database/sql.(*Stmt).connStmt
+     0.01s  0.35% 90.97%      0.26s  9.03%  github.com/qpubio/qpub-server/internal/infrastructure/repository/queue/job.(*repository).Update
+     0.01s  0.35% 91.32%      0.02s  0.69%  net/textproto.readMIMEHeader
+     0.01s  0.35% 91.67%      0.67s 23.26%  runtime.findRunnable
+     0.01s  0.35% 92.01%      0.02s  0.69%  runtime.mapaccess2_faststr
+     0.01s  0.35% 92.36%      0.04s  1.39%  runtime.scanObjectsSmall
+     0.01s  0.35% 92.71%      0.03s  1.04%  runtime.unlock2
+         0     0% 92.71%      0.06s  2.08%  bufio.(*Reader).Peek
+         0     0% 92.71%      0.06s  2.08%  bufio.(*Reader).fill
+         0     0% 92.71%      0.04s  1.39%  bufio.(*Writer).Flush
+         0     0% 92.71%      0.09s  3.12%  database/sql.(*DB).BeginTx
+         0     0% 92.71%      0.09s  3.12%  database/sql.(*DB).BeginTx.func1
+         0     0% 92.71%      0.09s  3.12%  database/sql.(*DB).begin
+         0     0% 92.71%      0.08s  2.78%  database/sql.(*DB).beginDC
+         0     0% 92.71%      0.08s  2.78%  database/sql.(*DB).beginDC.func1
+         0     0% 92.71%      0.04s  1.39%  database/sql.(*DB).conn
+         0     0% 92.71%      0.02s  0.69%  database/sql.(*DB).putConn
+         0     0% 92.71%      0.81s 28.12%  database/sql.(*DB).retry
+         0     0% 92.71%      0.02s  0.69%  database/sql.(*Rows).Close
+         0     0% 92.71%      0.03s  1.04%  database/sql.(*Rows).Next
+         0     0% 92.71%      0.02s  0.69%  database/sql.(*Rows).close
+         0     0% 92.71%      0.07s  2.43%  database/sql.(*Stmt).Close
+         0     0% 92.71%      0.71s 24.65%  database/sql.(*Stmt).QueryContext
+         0     0% 92.71%      0.71s 24.65%  database/sql.(*Stmt).QueryContext.func1
+         0     0% 92.71%      0.02s  0.69%  database/sql.(*Stmt).QueryContext.func1.1
+         0     0% 92.71%      0.11s  3.82%  database/sql.(*Tx).Commit

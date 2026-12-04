@@ -1,0 +1,44 @@
+UPDATE 2000
+ status  | count 
+---------+-------
+ pending |  2000
+(1 row)
+
+BEGIN
+                                                                                    QUERY PLAN                                                                                    
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Update on jobs j  (cost=17.37..25.42 rows=1 width=144) (actual time=1.973..1.974 rows=1 loops=1)
+   Buffers: shared hit=3876
+   ->  Nested Loop  (cost=17.37..25.42 rows=1 width=144) (actual time=1.875..1.876 rows=1 loops=1)
+         Buffers: shared hit=3860
+         ->  Subquery Scan on selected  (cost=17.09..17.11 rows=1 width=76) (actual time=1.871..1.871 rows=1 loops=1)
+               Buffers: shared hit=3856
+               ->  Limit  (cost=17.09..17.10 rows=1 width=48) (actual time=1.868..1.868 rows=1 loops=1)
+                     Buffers: shared hit=3856
+                     InitPlan 1 (returns $0)
+                       ->  Limit  (cost=0.28..8.77 rows=1 width=8) (actual time=0.273..0.274 rows=1 loops=1)
+                             Buffers: shared hit=113
+                             ->  Index Only Scan using idx_job_project_queue_status on jobs jobs_1  (cost=0.28..136.14 rows=16 width=8) (actual time=0.273..0.273 rows=1 loops=1)
+                                   Index Cond: (queue_name = 'bench'::text)
+                                   Heap Fetches: 2001
+                                   Buffers: shared hit=113
+                     ->  LockRows  (cost=8.32..8.33 rows=1 width=48) (actual time=1.868..1.868 rows=1 loops=1)
+                           Buffers: shared hit=3856
+                           ->  Sort  (cost=8.32..8.32 rows=1 width=48) (actual time=1.862..1.862 rows=1 loops=1)
+                                 Sort Key: jobs.schedule_at NULLS FIRST, jobs.created_at
+                                 Sort Method: quicksort  Memory: 205kB
+                                 Buffers: shared hit=3855
+                                 ->  Index Scan using idx_job_project_queue_created on jobs  (cost=0.28..8.31 rows=1 width=48) (actual time=0.285..1.175 rows=2000 loops=1)
+                                       Index Cond: ((project_id = $0) AND (queue_name = 'bench'::text))
+                                       Filter: ((status = ANY ('{pending,scheduled}'::text[])) AND ((schedule_at IS NULL) OR (schedule_at <= now())))
+                                       Buffers: shared hit=3852
+         ->  Index Scan using jobs_pkey on jobs j  (cost=0.28..8.30 rows=1 width=40) (actual time=0.003..0.003 rows=1 loops=1)
+               Index Cond: (id = selected.id)
+               Buffers: shared hit=4
+ Planning:
+   Buffers: shared hit=62
+ Planning Time: 0.152 ms
+ Execution Time: 1.999 ms
+(32 rows)
+
+ROLLBACK

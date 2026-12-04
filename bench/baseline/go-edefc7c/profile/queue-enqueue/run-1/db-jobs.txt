@@ -1,0 +1,5 @@
+  status   | count 
+-----------+-------
+ completed | 41003
+(1 row)
+

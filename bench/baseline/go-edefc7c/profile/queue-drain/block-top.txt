@@ -1,0 +1,43 @@
+File: qpub-server
+Type: delay
+Time: 2026-12-04 12:19:45 +0330
+Duration: 10s, Total samples = 139.66s (1395.97%)
+Showing nodes accounting for 139.58s, 99.94% of 139.66s total
+Dropped 157 nodes (cum <= 0.70s)
+Showing top 35 nodes out of 39
+      flat  flat%   sum%        cum   cum%
+   107.35s 76.86% 76.86%    107.35s 76.86%  runtime.selectgo
+    10.71s  7.67% 84.53%     10.71s  7.67%  runtime.chanrecv1
+     9.92s  7.10% 91.64%      9.92s  7.10%  sync.(*Cond).Wait
+     9.87s  7.06% 98.70%      9.87s  7.06%  runtime.chanrecv2
+     1.74s  1.24% 99.94%      1.74s  1.24%  sync.(*Mutex).Lock (inline)
+         0     0% 99.94%     10.71s  7.67%  database/sql.(*DB).beginDC.gowrap1
+         0     0% 99.94%     10.71s  7.67%  database/sql.(*Tx).awaitDone
+         0     0% 99.94%      1.14s  0.82%  github.com/gin-gonic/gin.(*Context).Next (partial-inline)
+         0     0% 99.94%      1.14s  0.82%  github.com/gin-gonic/gin.(*Engine).ServeHTTP
+         0     0% 99.94%      1.14s  0.82%  github.com/gin-gonic/gin.(*Engine).handleHTTPRequest
+         0     0% 99.94%      1.14s  0.82%  github.com/gin-gonic/gin.CustomRecoveryWithWriter.func1
+         0     0% 99.94%      1.14s  0.82%  github.com/gin-gonic/gin.LoggerWithConfig.func1
+         0     0% 99.94%      2.63s  1.89%  github.com/jackc/pgx/v5/pgconn/internal/ctxwatch.(*ContextWatcher).Watch.func1
+         0     0% 99.94%      9.87s  7.06%  github.com/nats-io/nats%2ego.(*Conn).flusher
+         0     0% 99.94%      9.87s  7.06%  github.com/nats-io/nats%2ego.(*Conn).processConnectInit.gowrap3
+         0     0% 99.94%      9.89s  7.08%  github.com/nats-io/nats%2ego.(*Conn).subscribeLocked.gowrap1
+         0     0% 99.94%      9.89s  7.08%  github.com/nats-io/nats%2ego.(*Conn).waitForMsgs
+         0     0% 99.94%      9.83s  7.04%  github.com/qpubio/qpub-server/internal/application/service/messaging/telemetry/snapshot.(*Service).syncLoop
+         0     0% 99.94%      9.89s  7.08%  github.com/qpubio/qpub-server/internal/application/service/queue/runtime.(*Service).Start.gowrap1
+         0     0% 99.94%      9.89s  7.08%  github.com/qpubio/qpub-server/internal/application/service/queue/runtime.(*Service).workerLoop
+         0     0% 99.94%      9.98s  7.15%  github.com/qpubio/qpub-server/internal/application/service/queue/schedule.(*Service).Start.gowrap1
+         0     0% 99.94%        25s 17.90%  github.com/qpubio/qpub-server/internal/application/service/queue/schedule.(*Service).Start.gowrap2
+         0     0% 99.94%        25s 17.90%  github.com/qpubio/qpub-server/internal/application/service/queue/schedule.(*Service).runLeadershipTakeover
+         0     0% 99.94%      9.98s  7.15%  github.com/qpubio/qpub-server/internal/application/service/queue/schedule.(*Service).runSchedulerLoop
+         0     0% 99.94%      1.14s  0.82%  github.com/qpubio/qpub-server/internal/bootstrap.(*App).setupHTTPServers.CORS.func2
+         0     0% 99.94%      1.14s  0.82%  github.com/qpubio/qpub-server/internal/bootstrap.(*App).setupHTTPServers.Logger.func5
+         0     0% 99.94%     30.01s 21.48%  github.com/qpubio/qpub-server/internal/bootstrap/modules.(*InstanceServiceManager).startHeartbeat.func1
+         0     0% 99.94%      1.11s   0.8%  github.com/qpubio/qpub-server/internal/infrastructure/logger.(*service).Info
+         0     0% 99.94%      1.12s   0.8%  github.com/qpubio/qpub-server/internal/infrastructure/logger.(*service).log
+         0     0% 99.94%        20s 14.32%  net/http.(*ServeMux).ServeHTTP
+         0     0% 99.94%     21.18s 15.17%  net/http.(*Server).Serve.gowrap3
+         0     0% 99.94%     21.18s 15.17%  net/http.(*conn).serve
+         0     0% 99.94%        20s 14.32%  net/http.HandlerFunc.ServeHTTP
+         0     0% 99.94%     21.15s 15.14%  net/http.serverHandler.ServeHTTP
+         0     0% 99.94%        10s  7.16%  net/http/pprof.Index

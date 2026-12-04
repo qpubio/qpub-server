@@ -1,0 +1,299 @@
+goroutine profile: total 98
+33 @ 0x10085798c 0x10081bc10 0x100856ba0 0x1008ac558 0x1008ad144 0x1008ad135 0x10092b818 0x1009343b4 0x100a10d38 0x10085f7d4
+#	0x100856b9f	internal/poll.runtime_pollWait+0x9f		/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/netpoll.go:351
+#	0x1008ac557	internal/poll.(*pollDesc).wait+0x27		/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1008ad143	internal/poll.(*pollDesc).waitRead+0x233	/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1008ad134	internal/poll.(*FD).Read+0x224			/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:165
+#	0x10092b817	net.(*netFD).Read+0x27				/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/fd_posix.go:68
+#	0x1009343b3	net.(*conn).Read+0x33				/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/net.go:196
+#	0x100a10d37	net/http.(*connReader).backgroundRead+0x37	/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:702
+
+23 @ 0x10085798c 0x10081bc10 0x100856ba0 0x1008ac558 0x1008ad144 0x1008ad135 0x10092b818 0x1009343b4 0x100ca30e4 0x10088e8e8 0x100c8757c 0x100c8e264 0x100cae2a0 0x100cb25b4 0x100cb174c 0x100cb108c 0x100d9a280 0x100dab780 0x100dabe34 0x100bdad8c 0x100be5104 0x100be4d38 0x100be08ec 0x100be4c38 0x100c14fac 0x100dc1164 0x100c0b2d0 0x100c10920 0x100c10b50 0x100c5b4e8 0x100c4f0a4 0x100c4ecf0 0x100dde408 0x100b70f18 0x100df17d4 0x100b70f18 0x100df70c4 0x100b70f18 0x100df7d98 0x100b75e18 0x100b75e01 0x100b751f4 0x100b751d9 0x100b74790 0x100b742cd 0x100b74054 0x100a32370 0x100a1640c 0x10085f7d4
+#	0x100856b9f	internal/poll.runtime_pollWait+0x9f										/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/netpoll.go:351
+#	0x1008ac557	internal/poll.(*pollDesc).wait+0x27										/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1008ad143	internal/poll.(*pollDesc).waitRead+0x233									/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1008ad134	internal/poll.(*FD).Read+0x224											/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:165
+#	0x10092b817	net.(*netFD).Read+0x27												/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/fd_posix.go:68
+#	0x1009343b3	net.(*conn).Read+0x33												/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/net.go:196
+#	0x100ca30e3	github.com/jackc/pgx/v5/pgconn/internal/bgreader.(*BGReader).Read+0xa3						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgconn/internal/bgreader/bgreader.go:100
+#	0x10088e8e7	io.ReadAtLeast+0x97												/opt/homebrew/Cellar/go/1.26.4/libexec/src/io/io.go:335
+#	0x100c8757b	github.com/jackc/pgx/v5/pgproto3.(*chunkReader).Next+0x24b							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgproto3/chunkreader.go:80
+#	0x100c8e263	github.com/jackc/pgx/v5/pgproto3.(*Frontend).Receive+0x33							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgproto3/frontend.go:307
+#	0x100cae29f	github.com/jackc/pgx/v5/pgconn.(*PgConn).peekMessage+0x17f							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgconn/pgconn.go:524
+#	0x100cb25b3	github.com/jackc/pgx/v5/pgconn.(*ResultReader).readUntilRowDescription+0x33					/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgconn/pgconn.go:1612
+#	0x100cb174b	github.com/jackc/pgx/v5/pgconn.(*PgConn).execExtendedSuffix+0x14b						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgconn/pgconn.go:1199
+#	0x100cb108b	github.com/jackc/pgx/v5/pgconn.(*PgConn).ExecPrepared+0xfb							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgconn/pgconn.go:1144
+#	0x100d9a27f	github.com/jackc/pgx/v5.(*Conn).Query+0xf5f									/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/conn.go:799
+#	0x100dab77f	github.com/jackc/pgx/v5/stdlib.(*Conn).QueryContext+0x30f							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/stdlib/sql.go:503
+#	0x100dabe33	github.com/jackc/pgx/v5/stdlib.(*Stmt).QueryContext+0x43							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/stdlib/sql.go:594
+#	0x100bdad8b	database/sql.ctxDriverStmtQuery+0x9b										/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/ctxutil.go:82
+#	0x100be5103	database/sql.rowsiFromStatement+0xf3										/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:2848
+#	0x100be4d37	database/sql.(*Stmt).QueryContext.func1+0x87									/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:2798
+#	0x100be08eb	database/sql.(*DB).retry+0x4b											/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:1576
+#	0x100be4c37	database/sql.(*Stmt).QueryContext+0x117										/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:2792
+#	0x100c14fab	gorm.io/gorm.(*PreparedStmtDB).QueryContext+0xbb								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/prepare_stmt.go:165
+#	0x100dc1163	gorm.io/gorm/callbacks.RowQuery+0xe3										/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/callbacks/row.go:16
+#	0x100c0b2cf	gorm.io/gorm.(*processor).Execute+0x32f										/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/callbacks.go:130
+#	0x100c1091f	gorm.io/gorm.(*DB).Rows+0x6f											/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/finisher_api.go:516
+#	0x100c10b4f	gorm.io/gorm.(*DB).Scan+0x19f											/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/finisher_api.go:533
+#	0x100c5b4e7	github.com/qpubio/qpub-server/internal/infrastructure/repository/queue/job.(*repository).ClaimPending+0x197	/Users/ali/Dev/qpub/qpub-server/internal/infrastructure/repository/queue/job/repository.go:139
+#	0x100c4f0a3	github.com/qpubio/qpub-server/internal/application/service/queue/router.(*Service).Dequeue.func1+0xc3		/Users/ali/Dev/qpub/qpub-server/internal/application/service/queue/router/service.go:212
+#	0x100c4ecef	github.com/qpubio/qpub-server/internal/application/service/queue/router.(*Service).Dequeue+0x13f		/Users/ali/Dev/qpub/qpub-server/internal/application/service/queue/router/service.go:237
+#	0x100dde407	github.com/qpubio/qpub-server/internal/api/http/handler/queue/pull.(*Handler).Pull+0x2a7			/Users/ali/Dev/qpub/qpub-server/internal/api/http/handler/queue/pull/handler.go:72
+#	0x100b70f17	github.com/gin-gonic/gin.(*Context).Next+0x37									/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100df17d3	github.com/qpubio/qpub-server/internal/api/http/routes/rest.SetupRoutes.APIKeyOrTokenAuth.func4+0xa3		/Users/ali/Dev/qpub/qpub-server/internal/api/http/middleware/auth/apikey_or_token.go:16
+#	0x100b70f17	github.com/gin-gonic/gin.(*Context).Next+0x37									/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100df70c3	github.com/qpubio/qpub-server/internal/bootstrap.(*App).setupHTTPServers.Logger.func5+0xc3			/Users/ali/Dev/qpub/qpub-server/internal/api/http/middleware/logger.go:19
+#	0x100b70f17	github.com/gin-gonic/gin.(*Context).Next+0x37									/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100df7d97	github.com/qpubio/qpub-server/internal/bootstrap.(*App).setupHTTPServers.CORS.func2+0x4b7			/Users/ali/Dev/qpub/qpub-server/internal/api/http/middleware/cors.go:95
+#	0x100b75e17	github.com/gin-gonic/gin.(*Context).Next+0x67									/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100b75e00	github.com/gin-gonic/gin.CustomRecoveryWithWriter.func1+0x50							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/recovery.go:102
+#	0x100b751f3	github.com/gin-gonic/gin.(*Context).Next+0xa3									/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100b751d8	github.com/gin-gonic/gin.LoggerWithConfig.func1+0x88								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/logger.go:249
+#	0x100b7478f	github.com/gin-gonic/gin.(*Context).Next+0x6df									/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100b742cc	github.com/gin-gonic/gin.(*Engine).handleHTTPRequest+0x21c							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/gin.go:633
+#	0x100b74053	github.com/gin-gonic/gin.(*Engine).ServeHTTP+0x153								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/gin.go:589
+#	0x100a3236f	net/http.serverHandler.ServeHTTP+0xaf										/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3311
+#	0x100a1640b	net/http.(*conn).serve+0x51b											/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:2073
+
+8 @ 0x10085798c 0x1007eb3f0 0x1007eaf44 0x100be2720 0x10085f7d4
+#	0x100be271f	database/sql.(*Tx).awaitDone+0x2f	/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:2212
+
+7 @ 0x10085798c 0x10081bc10 0x100856ba0 0x1008ac558 0x1008ad144 0x1008ad135 0x10092b818 0x1009343b4 0x100ca30e4 0x10088e8e8 0x100c8757c 0x100c8e264 0x100cae2a0 0x100cb25b4 0x100cb174c 0x100cb108c 0x100d98ca4 0x100d98864 0x100d981ec 0x100dab270 0x100dabd54 0x100bdab0c 0x100be4008 0x100be3e3c 0x100be08ec 0x100be3d44 0x100c156b8 0x100db1ac8 0x100c0b2d0 0x100c0f564 0x100c5aaec 0x100c4f468 0x100ddeafc 0x100b70f18 0x100df17d4 0x100b70f18 0x100df70c4 0x100b70f18 0x100df7d98 0x100b75e18 0x100b75e01 0x100b751f4 0x100b751d9 0x100b74790 0x100b742cd 0x100b74054 0x100a32370 0x100a1640c 0x10085f7d4
+#	0x100856b9f	internal/poll.runtime_pollWait+0x9f									/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/netpoll.go:351
+#	0x1008ac557	internal/poll.(*pollDesc).wait+0x27									/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1008ad143	internal/poll.(*pollDesc).waitRead+0x233								/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1008ad134	internal/poll.(*FD).Read+0x224										/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:165
+#	0x10092b817	net.(*netFD).Read+0x27											/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/fd_posix.go:68
+#	0x1009343b3	net.(*conn).Read+0x33											/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/net.go:196
+#	0x100ca30e3	github.com/jackc/pgx/v5/pgconn/internal/bgreader.(*BGReader).Read+0xa3					/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgconn/internal/bgreader/bgreader.go:100
+#	0x10088e8e7	io.ReadAtLeast+0x97											/opt/homebrew/Cellar/go/1.26.4/libexec/src/io/io.go:335
+#	0x100c8757b	github.com/jackc/pgx/v5/pgproto3.(*chunkReader).Next+0x24b						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgproto3/chunkreader.go:80
+#	0x100c8e263	github.com/jackc/pgx/v5/pgproto3.(*Frontend).Receive+0x33						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgproto3/frontend.go:307
+#	0x100cae29f	github.com/jackc/pgx/v5/pgconn.(*PgConn).peekMessage+0x17f						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgconn/pgconn.go:524
+#	0x100cb25b3	github.com/jackc/pgx/v5/pgconn.(*ResultReader).readUntilRowDescription+0x33				/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgconn/pgconn.go:1612
+#	0x100cb174b	github.com/jackc/pgx/v5/pgconn.(*PgConn).execExtendedSuffix+0x14b					/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgconn/pgconn.go:1199
+#	0x100cb108b	github.com/jackc/pgx/v5/pgconn.(*PgConn).ExecPrepared+0xfb						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgconn/pgconn.go:1144
+#	0x100d98ca3	github.com/jackc/pgx/v5.(*Conn).execPrepared+0x83							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/conn.go:568
+#	0x100d98863	github.com/jackc/pgx/v5.(*Conn).exec+0x5c3								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/conn.go:488
+#	0x100d981eb	github.com/jackc/pgx/v5.(*Conn).Exec+0xbb								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/conn.go:448
+#	0x100dab26f	github.com/jackc/pgx/v5/stdlib.(*Conn).ExecContext+0x1df						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/stdlib/sql.go:485
+#	0x100dabd53	github.com/jackc/pgx/v5/stdlib.(*Stmt).ExecContext+0x43							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/stdlib/sql.go:586
+#	0x100bdab0b	database/sql.ctxDriverStmtExec+0x9b									/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/ctxutil.go:65
+#	0x100be4007	database/sql.resultFromStatement+0xc7									/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:2680
+#	0x100be3e3b	database/sql.(*Stmt).ExecContext.func1+0x7b								/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:2654
+#	0x100be08eb	database/sql.(*DB).retry+0x4b										/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:1576
+#	0x100be3d43	database/sql.(*Stmt).ExecContext+0x103									/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:2648
+#	0x100c156b7	gorm.io/gorm.(*PreparedStmtTX).ExecContext+0xf7								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/prepare_stmt.go:219
+#	0x100db1ac7	gorm.io/gorm/callbacks.RegisterDefaultCallbacks.Update.func7+0x317					/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/callbacks/update.go:97
+#	0x100c0b2cf	gorm.io/gorm.(*processor).Execute+0x32f									/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/callbacks.go:130
+#	0x100c0f563	gorm.io/gorm.(*DB).Save+0x373										/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/finisher_api.go:105
+#	0x100c5aaeb	github.com/qpubio/qpub-server/internal/infrastructure/repository/queue/job.(*repository).Update+0x2b	/Users/ali/Dev/qpub/qpub-server/internal/infrastructure/repository/queue/job/repository.go:26
+#	0x100c4f467	github.com/qpubio/qpub-server/internal/application/service/queue/router.(*Service).Ack+0x1b7		/Users/ali/Dev/qpub/qpub-server/internal/application/service/queue/router/service.go:298
+#	0x100ddeafb	github.com/qpubio/qpub-server/internal/api/http/handler/queue/pull.(*Handler).Ack+0x33b			/Users/ali/Dev/qpub/qpub-server/internal/api/http/handler/queue/pull/handler.go:106
+#	0x100b70f17	github.com/gin-gonic/gin.(*Context).Next+0x37								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100df17d3	github.com/qpubio/qpub-server/internal/api/http/routes/rest.SetupRoutes.APIKeyOrTokenAuth.func4+0xa3	/Users/ali/Dev/qpub/qpub-server/internal/api/http/middleware/auth/apikey_or_token.go:16
+#	0x100b70f17	github.com/gin-gonic/gin.(*Context).Next+0x37								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100df70c3	github.com/qpubio/qpub-server/internal/bootstrap.(*App).setupHTTPServers.Logger.func5+0xc3		/Users/ali/Dev/qpub/qpub-server/internal/api/http/middleware/logger.go:19
+#	0x100b70f17	github.com/gin-gonic/gin.(*Context).Next+0x37								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100df7d97	github.com/qpubio/qpub-server/internal/bootstrap.(*App).setupHTTPServers.CORS.func2+0x4b7		/Users/ali/Dev/qpub/qpub-server/internal/api/http/middleware/cors.go:95
+#	0x100b75e17	github.com/gin-gonic/gin.(*Context).Next+0x67								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100b75e00	github.com/gin-gonic/gin.CustomRecoveryWithWriter.func1+0x50						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/recovery.go:102
+#	0x100b751f3	github.com/gin-gonic/gin.(*Context).Next+0xa3								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100b751d8	github.com/gin-gonic/gin.LoggerWithConfig.func1+0x88							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/logger.go:249
+#	0x100b7478f	github.com/gin-gonic/gin.(*Context).Next+0x6df								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100b742cc	github.com/gin-gonic/gin.(*Engine).handleHTTPRequest+0x21c						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/gin.go:633
+#	0x100b74053	github.com/gin-gonic/gin.(*Engine).ServeHTTP+0x153							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/gin.go:589
+#	0x100a3236f	net/http.serverHandler.ServeHTTP+0xaf									/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3311
+#	0x100a1640b	net/http.(*conn).serve+0x51b										/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:2073
+
+3 @ 0x10085798c 0x10081bc10 0x100856ba0 0x1008ac558 0x1008ada44 0x1008ada35 0x10092c3c8 0x10093ba44 0x10093af8c 0x100a1aef4 0x100a1abb0 0x100b73ae4 0x100b73a29 0x100df8478 0x10085f7d4
+#	0x100856b9f	internal/poll.runtime_pollWait+0x9f						/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/netpoll.go:351
+#	0x1008ac557	internal/poll.(*pollDesc).wait+0x27						/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1008ada43	internal/poll.(*pollDesc).waitRead+0x213					/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1008ada34	internal/poll.(*FD).Accept+0x204						/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:613
+#	0x10092c3c7	net.(*netFD).accept+0x27							/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/fd_unix.go:150
+#	0x10093ba43	net.(*TCPListener).accept+0x23							/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/tcpsock_posix.go:159
+#	0x10093af8b	net.(*TCPListener).Accept+0x2b							/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/tcpsock.go:387
+#	0x100a1aef3	net/http.(*Server).Serve+0x243							/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3434
+#	0x100a1abaf	net/http.(*Server).ListenAndServe+0x7f						/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3360
+#	0x100b73ae3	net/http.ListenAndServe+0x1c3							/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3675
+#	0x100b73a28	github.com/gin-gonic/gin.(*Engine).Run+0x108					/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/gin.go:399
+#	0x100df8477	github.com/qpubio/qpub-server/internal/bootstrap.(*App).startServer+0x1d7	/Users/ali/Dev/qpub/qpub-server/internal/bootstrap/server.go:86
+
+2 @ 0x10085798c 0x1008597f4 0x1008597d5 0x10086a554 0x100bb4428 0x10085f7d4
+#	0x1008597d4	sync.runtime_notifyListWait+0x174			/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/sema.go:617
+#	0x10086a553	sync.(*Cond).Wait+0xa3					/opt/homebrew/Cellar/go/1.26.4/libexec/src/sync/cond.go:71
+#	0x100bb4427	github.com/nats-io/nats%2ego.(*Conn).waitForMsgs+0xd7	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/nats-io/nats.go@v1.37.0/nats.go:3113
+
+1 @ 0x10081866c 0x100856794 0x100e0ba74 0x100e0b8a0 0x100e09094 0x100e1de54 0x100e1e6c4 0x100a17db8 0x100a19740 0x100a32370 0x100a1640c 0x10085f7d4
+#	0x100e0ba73	runtime/pprof.writeRuntimeProfile+0xb3	/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/pprof/pprof.go:851
+#	0x100e0b89f	runtime/pprof.writeGoroutine+0x4f	/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/pprof/pprof.go:784
+#	0x100e09093	runtime/pprof.(*Profile).WriteTo+0x143	/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/pprof/pprof.go:408
+#	0x100e1de53	net/http/pprof.handler.ServeHTTP+0x413	/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/pprof/pprof.go:273
+#	0x100e1e6c3	net/http/pprof.Index+0xa3		/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/pprof/pprof.go:397
+#	0x100a17db7	net/http.HandlerFunc.ServeHTTP+0x37	/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:2286
+#	0x100a1973f	net/http.(*ServeMux).ServeHTTP+0x18f	/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:2828
+#	0x100a3236f	net/http.serverHandler.ServeHTTP+0xaf	/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3311
+#	0x100a1640b	net/http.(*conn).serve+0x51b		/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:2073
+
+1 @ 0x10081cc50 0x10085a198 0x1008cb30c 0x10085f7d4
+#	0x10085a197	os/signal.signal_recv+0x107	/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/sigqueue.go:149
+#	0x1008cb30b	os/signal.loop+0x1b		/opt/homebrew/Cellar/go/1.26.4/libexec/src/os/signal/signal_unix.go:23
+
+1 @ 0x10085798c 0x1007eb3f0 0x1007eaf44 0x100e21848 0x100822354 0x10085f7d4
+#	0x100e21847	main.main+0x157		/Users/ali/Dev/qpub/qpub-server/cmd/server/main.go:29
+#	0x100822353	runtime.main+0x2b3	/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/proc.go:290
+
+1 @ 0x10085798c 0x1007eb3f0 0x1007eaf64 0x100b8b024 0x10085f7d4
+#	0x100b8b023	gopkg.in/natefinch/lumberjack%2ev2.(*Logger).millRun+0x43	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gopkg.in/natefinch/lumberjack.v2@v2.2.1/lumberjack.go:379
+
+1 @ 0x10085798c 0x1007eb3f0 0x1007eaf64 0x100bb5c78 0x10085f7d4
+#	0x100bb5c77	github.com/nats-io/nats%2ego.(*Conn).flusher+0xc7	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/nats-io/nats.go@v1.37.0/nats.go:3464
+
+1 @ 0x10085798c 0x1007eb3f0 0x1007eaf64 0x100bca09c 0x10085f7d4
+#	0x100bca09b	github.com/go-redis/redis/internal/pool.(*ConnPool).reaper+0x6b	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/go-redis/redis@v6.15.9+incompatible/internal/pool/pool.go:449
+
+1 @ 0x10085798c 0x10081bc10 0x100856ba0 0x1008ac558 0x1008ad144 0x1008ad135 0x10092b818 0x1009343b4 0x100a112dc 0x1009ac1a0 0x1009ac2e8 0x100a16538 0x10085f7d4
+#	0x100856b9f	internal/poll.runtime_pollWait+0x9f		/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/netpoll.go:351
+#	0x1008ac557	internal/poll.(*pollDesc).wait+0x27		/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1008ad143	internal/poll.(*pollDesc).waitRead+0x233	/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1008ad134	internal/poll.(*FD).Read+0x224			/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:165
+#	0x10092b817	net.(*netFD).Read+0x27				/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/fd_posix.go:68
+#	0x1009343b3	net.(*conn).Read+0x33				/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/net.go:196
+#	0x100a112db	net/http.(*connReader).Read+0x22b		/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:812
+#	0x1009ac19f	bufio.(*Reader).fill+0xdf			/opt/homebrew/Cellar/go/1.26.4/libexec/src/bufio/bufio.go:113
+#	0x1009ac2e7	bufio.(*Reader).Peek+0x57			/opt/homebrew/Cellar/go/1.26.4/libexec/src/bufio/bufio.go:152
+#	0x100a16537	net/http.(*conn).serve+0x647			/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:2109
+
+1 @ 0x10085798c 0x10081bc10 0x100856ba0 0x1008ac558 0x1008ad144 0x1008ad135 0x10092b818 0x1009343b4 0x100bb0258 0x100bb4258 0x10085f7d4
+#	0x100856b9f	internal/poll.runtime_pollWait+0x9f			/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/netpoll.go:351
+#	0x1008ac557	internal/poll.(*pollDesc).wait+0x27			/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1008ad143	internal/poll.(*pollDesc).waitRead+0x233		/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1008ad134	internal/poll.(*FD).Read+0x224				/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:165
+#	0x10092b817	net.(*netFD).Read+0x27					/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/fd_posix.go:68
+#	0x1009343b3	net.(*conn).Read+0x33					/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/net.go:196
+#	0x100bb0257	github.com/nats-io/nats%2ego.(*natsReader).Read+0x87	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/nats-io/nats.go@v1.37.0/nats.go:1979
+#	0x100bb4257	github.com/nats-io/nats%2ego.(*Conn).readLoop+0xd7	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/nats-io/nats.go@v1.37.0/nats.go:3071
+
+1 @ 0x10085798c 0x10081bc10 0x100856ba0 0x1008ac558 0x1008ad144 0x1008ad135 0x10092b818 0x1009343b4 0x100ca30e4 0x10088e8e8 0x100c8757c 0x100c8e264 0x100cae2a0 0x100cae3a0 0x100caf63c 0x100d97d48 0x100daac6c 0x100bda550 0x100be3958 0x100be7d24 0x100be33a0 0x100c156a0 0x100db1ac8 0x100c0b2d0 0x100c0f564 0x100c5aaec 0x100c4f468 0x100ddeafc 0x100b70f18 0x100df17d4 0x100b70f18 0x100df70c4 0x100b70f18 0x100df7d98 0x100b75e18 0x100b75e01 0x100b751f4 0x100b751d9 0x100b74790 0x100b742cd 0x100b74054 0x100a32370 0x100a1640c 0x10085f7d4
+#	0x100856b9f	internal/poll.runtime_pollWait+0x9f									/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/netpoll.go:351
+#	0x1008ac557	internal/poll.(*pollDesc).wait+0x27									/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1008ad143	internal/poll.(*pollDesc).waitRead+0x233								/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1008ad134	internal/poll.(*FD).Read+0x224										/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:165
+#	0x10092b817	net.(*netFD).Read+0x27											/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/fd_posix.go:68
+#	0x1009343b3	net.(*conn).Read+0x33											/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/net.go:196
+#	0x100ca30e3	github.com/jackc/pgx/v5/pgconn/internal/bgreader.(*BGReader).Read+0xa3					/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgconn/internal/bgreader/bgreader.go:100
+#	0x10088e8e7	io.ReadAtLeast+0x97											/opt/homebrew/Cellar/go/1.26.4/libexec/src/io/io.go:335
+#	0x100c8757b	github.com/jackc/pgx/v5/pgproto3.(*chunkReader).Next+0x24b						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgproto3/chunkreader.go:80
+#	0x100c8e263	github.com/jackc/pgx/v5/pgproto3.(*Frontend).Receive+0x33						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgproto3/frontend.go:307
+#	0x100cae29f	github.com/jackc/pgx/v5/pgconn.(*PgConn).peekMessage+0x17f						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgconn/pgconn.go:524
+#	0x100cae39f	github.com/jackc/pgx/v5/pgconn.(*PgConn).receiveMessage+0x1f						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgconn/pgconn.go:544
+#	0x100caf63b	github.com/jackc/pgx/v5/pgconn.(*PgConn).Prepare+0x46b							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/pgconn/pgconn.go:857
+#	0x100d97d47	github.com/jackc/pgx/v5.(*Conn).Prepare+0x237								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/conn.go:329
+#	0x100daac6b	github.com/jackc/pgx/v5/stdlib.(*Conn).PrepareContext+0x4b						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/jackc/pgx/v5@v5.5.5/stdlib/sql.go:427
+#	0x100bda54f	database/sql.ctxDriverPrepare+0x10f									/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/ctxutil.go:15
+#	0x100be3957	database/sql.(*Tx).StmtContext.func1+0x37								/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:2439
+#	0x100be7d23	database/sql.withLock+0x73										/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:3572
+#	0x100be339f	database/sql.(*Tx).StmtContext+0x1af									/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:2438
+#	0x100c1569f	gorm.io/gorm.(*PreparedStmtTX).ExecContext+0xdf								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/prepare_stmt.go:219
+#	0x100db1ac7	gorm.io/gorm/callbacks.RegisterDefaultCallbacks.Update.func7+0x317					/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/callbacks/update.go:97
+#	0x100c0b2cf	gorm.io/gorm.(*processor).Execute+0x32f									/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/callbacks.go:130
+#	0x100c0f563	gorm.io/gorm.(*DB).Save+0x373										/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/finisher_api.go:105
+#	0x100c5aaeb	github.com/qpubio/qpub-server/internal/infrastructure/repository/queue/job.(*repository).Update+0x2b	/Users/ali/Dev/qpub/qpub-server/internal/infrastructure/repository/queue/job/repository.go:26
+#	0x100c4f467	github.com/qpubio/qpub-server/internal/application/service/queue/router.(*Service).Ack+0x1b7		/Users/ali/Dev/qpub/qpub-server/internal/application/service/queue/router/service.go:298
+#	0x100ddeafb	github.com/qpubio/qpub-server/internal/api/http/handler/queue/pull.(*Handler).Ack+0x33b			/Users/ali/Dev/qpub/qpub-server/internal/api/http/handler/queue/pull/handler.go:106
+#	0x100b70f17	github.com/gin-gonic/gin.(*Context).Next+0x37								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100df17d3	github.com/qpubio/qpub-server/internal/api/http/routes/rest.SetupRoutes.APIKeyOrTokenAuth.func4+0xa3	/Users/ali/Dev/qpub/qpub-server/internal/api/http/middleware/auth/apikey_or_token.go:16
+#	0x100b70f17	github.com/gin-gonic/gin.(*Context).Next+0x37								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100df70c3	github.com/qpubio/qpub-server/internal/bootstrap.(*App).setupHTTPServers.Logger.func5+0xc3		/Users/ali/Dev/qpub/qpub-server/internal/api/http/middleware/logger.go:19
+#	0x100b70f17	github.com/gin-gonic/gin.(*Context).Next+0x37								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100df7d97	github.com/qpubio/qpub-server/internal/bootstrap.(*App).setupHTTPServers.CORS.func2+0x4b7		/Users/ali/Dev/qpub/qpub-server/internal/api/http/middleware/cors.go:95
+#	0x100b75e17	github.com/gin-gonic/gin.(*Context).Next+0x67								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100b75e00	github.com/gin-gonic/gin.CustomRecoveryWithWriter.func1+0x50						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/recovery.go:102
+#	0x100b751f3	github.com/gin-gonic/gin.(*Context).Next+0xa3								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100b751d8	github.com/gin-gonic/gin.LoggerWithConfig.func1+0x88							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/logger.go:249
+#	0x100b7478f	github.com/gin-gonic/gin.(*Context).Next+0x6df								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100b742cc	github.com/gin-gonic/gin.(*Engine).handleHTTPRequest+0x21c						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/gin.go:633
+#	0x100b74053	github.com/gin-gonic/gin.(*Engine).ServeHTTP+0x153							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/gin.go:589
+#	0x100a3236f	net/http.serverHandler.ServeHTTP+0xaf									/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3311
+#	0x100a1640b	net/http.(*conn).serve+0x51b										/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:2073
+
+1 @ 0x10085798c 0x10081bc10 0x100856ba0 0x1008ac558 0x1008ada44 0x1008ada35 0x10092c3c8 0x10093ba44 0x10093af8c 0x100a1aef4 0x100a1abb0 0x100e2196c 0x10085f7d4
+#	0x100856b9f	internal/poll.runtime_pollWait+0x9f		/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/netpoll.go:351
+#	0x1008ac557	internal/poll.(*pollDesc).wait+0x27		/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1008ada43	internal/poll.(*pollDesc).waitRead+0x213	/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1008ada34	internal/poll.(*FD).Accept+0x204		/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:613
+#	0x10092c3c7	net.(*netFD).accept+0x27			/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/fd_unix.go:150
+#	0x10093ba43	net.(*TCPListener).accept+0x23			/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/tcpsock_posix.go:159
+#	0x10093af8b	net.(*TCPListener).Accept+0x2b			/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/tcpsock.go:387
+#	0x100a1aef3	net/http.(*Server).Serve+0x243			/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3434
+#	0x100a1abaf	net/http.(*Server).ListenAndServe+0x7f		/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3360
+#	0x100e2196b	net/http.ListenAndServe+0x3b			/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3675
+
+1 @ 0x10085798c 0x100835fbc 0x100b8d740 0x10085f7d4
+#	0x100b8d73f	github.com/qpubio/qpub-server/internal/api/websocket.(*Server).maintenanceLoop+0xbf	/Users/ali/Dev/qpub/qpub-server/internal/api/websocket/server.go:63
+
+1 @ 0x10085798c 0x100835fbc 0x100bde5e0 0x10085f7d4
+#	0x100bde5df	database/sql.(*DB).connectionCleaner+0x8f	/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:1104
+
+1 @ 0x10085798c 0x100835fbc 0x100bded24 0x10085f7d4
+#	0x100bded23	database/sql.(*DB).connectionOpener+0x83	/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:1261
+
+1 @ 0x10085798c 0x100835fbc 0x100c3d6d8 0x10085f7d4
+#	0x100c3d6d7	github.com/qpubio/qpub-server/internal/application/service/messaging/telemetry/snapshot.(*Service).syncLoop+0x67	/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/telemetry/snapshot/service.go:68
+
+1 @ 0x10085798c 0x100835fbc 0x100c5171c 0x10085f7d4
+#	0x100c5171b	github.com/qpubio/qpub-server/internal/application/service/queue/runtime.(*Service).workerLoop+0xeb	/Users/ali/Dev/qpub/qpub-server/internal/application/service/queue/runtime/service.go:100
+
+1 @ 0x10085798c 0x100835fbc 0x100c53694 0x10085f7d4
+#	0x100c53693	github.com/robfig/cron/v3.(*Cron).run+0x373	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/robfig/cron/v3@v3.0.1/cron.go:263
+
+1 @ 0x10085798c 0x100835fbc 0x100c57d88 0x10085f7d4
+#	0x100c57d87	github.com/qpubio/qpub-server/internal/application/service/queue/schedule.(*Service).runLeadershipTakeover+0xb7	/Users/ali/Dev/qpub/qpub-server/internal/application/service/queue/schedule/service.go:99
+
+1 @ 0x10085798c 0x100835fbc 0x100c58238 0x10085f7d4
+#	0x100c58237	github.com/qpubio/qpub-server/internal/application/service/queue/schedule.(*Service).runSchedulerLoop+0xb7	/Users/ali/Dev/qpub/qpub-server/internal/application/service/queue/schedule/service.go:148
+
+1 @ 0x10085798c 0x100835fbc 0x100c58f20 0x10085f7d4
+#	0x100c58f1f	github.com/qpubio/qpub-server/internal/application/service/queue/schedule.(*Service).startLeaderHeartbeat.func1+0x10f	/Users/ali/Dev/qpub/qpub-server/internal/application/service/queue/schedule/service.go:241
+
+1 @ 0x10085798c 0x100835fbc 0x100c77f68 0x10085f7d4
+#	0x100c77f67	github.com/qpubio/qpub-server/internal/bootstrap/modules.(*InstanceServiceManager).startHeartbeat.func1+0x107	/Users/ali/Dev/qpub/qpub-server/internal/bootstrap/modules/instance_module.go:76
+
+1 @ 0x10085798c 0x1008597f4 0x1008597d5 0x10086a554 0x100bb3e5c 0x10085f7d4
+#	0x1008597d4	sync.runtime_notifyListWait+0x174						/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/sema.go:617
+#	0x10086a553	sync.(*Cond).Wait+0xa3								/opt/homebrew/Cellar/go/1.26.4/libexec/src/sync/cond.go:71
+#	0x100bb3e5b	github.com/nats-io/nats%2ego.(*asyncCallbacksHandler).asyncCBDispatcher+0x8b	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/nats-io/nats.go@v1.37.0/nats.go:2996
+
+1 @ 0x100bdcf10 0x100be4df0 0x100be08ec 0x100be4c38 0x100c14fac 0x100dbeb30 0x100c0b2d0 0x100c0f8e8 0x100c77144 0x100c4ba34 0x100c4bb0c 0x100c4f30c 0x100c4f2e9 0x100ddeafc 0x100b70f18 0x100df17d4 0x100b70f18 0x100df70c4 0x100b70f18 0x100df7d98 0x100b75e18 0x100b75e01 0x100b751f4 0x100b751d9 0x100b74790 0x100b742cd 0x100b74054 0x100a32370 0x100a1640c 0x10085f7d4
+#	0x100bdcf0f	database/sql.(*DB).addDep+0x1ef											/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:744
+#	0x100be4def	database/sql.(*Stmt).QueryContext.func1+0x13f									/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:2809
+#	0x100be08eb	database/sql.(*DB).retry+0x4b											/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:1576
+#	0x100be4c37	database/sql.(*Stmt).QueryContext+0x117										/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:2792
+#	0x100c14fab	gorm.io/gorm.(*PreparedStmtDB).QueryContext+0xbb								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/prepare_stmt.go:165
+#	0x100dbeb2f	gorm.io/gorm/callbacks.Query+0x8f										/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/callbacks/query.go:19
+#	0x100c0b2cf	gorm.io/gorm.(*processor).Execute+0x32f										/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/callbacks.go:130
+#	0x100c0f8e7	gorm.io/gorm.(*DB).Find+0xf7											/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gorm.io/gorm@v1.25.10/finisher_api.go:170
+#	0x100c77143	github.com/qpubio/qpub-server/internal/infrastructure/repository/tenant.(*repository).FindTenant+0xc3		/Users/ali/Dev/qpub/qpub-server/internal/infrastructure/repository/tenant/repository.go:70
+#	0x100c4ba33	github.com/qpubio/qpub-server/internal/domain/queue/lifecycle.(*Guard).AssertTenantWritable+0x43		/Users/ali/Dev/qpub/qpub-server/internal/domain/queue/lifecycle/guard.go:35
+#	0x100c4bb0b	github.com/qpubio/qpub-server/internal/domain/queue/lifecycle.(*Guard).AssertQueueWritable+0x2b			/Users/ali/Dev/qpub/qpub-server/internal/domain/queue/lifecycle/guard.go:49
+#	0x100c4f30b	github.com/qpubio/qpub-server/internal/application/service/queue/router.(*Service).assertQueueWritable+0x5b	/Users/ali/Dev/qpub/qpub-server/internal/application/service/queue/router/service.go:87
+#	0x100c4f2e8	github.com/qpubio/qpub-server/internal/application/service/queue/router.(*Service).Ack+0x38			/Users/ali/Dev/qpub/qpub-server/internal/application/service/queue/router/service.go:279
+#	0x100ddeafb	github.com/qpubio/qpub-server/internal/api/http/handler/queue/pull.(*Handler).Ack+0x33b				/Users/ali/Dev/qpub/qpub-server/internal/api/http/handler/queue/pull/handler.go:106
+#	0x100b70f17	github.com/gin-gonic/gin.(*Context).Next+0x37									/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100df17d3	github.com/qpubio/qpub-server/internal/api/http/routes/rest.SetupRoutes.APIKeyOrTokenAuth.func4+0xa3		/Users/ali/Dev/qpub/qpub-server/internal/api/http/middleware/auth/apikey_or_token.go:16
+#	0x100b70f17	github.com/gin-gonic/gin.(*Context).Next+0x37									/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100df70c3	github.com/qpubio/qpub-server/internal/bootstrap.(*App).setupHTTPServers.Logger.func5+0xc3			/Users/ali/Dev/qpub/qpub-server/internal/api/http/middleware/logger.go:19
+#	0x100b70f17	github.com/gin-gonic/gin.(*Context).Next+0x37									/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100df7d97	github.com/qpubio/qpub-server/internal/bootstrap.(*App).setupHTTPServers.CORS.func2+0x4b7			/Users/ali/Dev/qpub/qpub-server/internal/api/http/middleware/cors.go:95
+#	0x100b75e17	github.com/gin-gonic/gin.(*Context).Next+0x67									/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100b75e00	github.com/gin-gonic/gin.CustomRecoveryWithWriter.func1+0x50							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/recovery.go:102
+#	0x100b751f3	github.com/gin-gonic/gin.(*Context).Next+0xa3									/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100b751d8	github.com/gin-gonic/gin.LoggerWithConfig.func1+0x88								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/logger.go:249
+#	0x100b7478f	github.com/gin-gonic/gin.(*Context).Next+0x6df									/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/context.go:185
+#	0x100b742cc	github.com/gin-gonic/gin.(*Engine).handleHTTPRequest+0x21c							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/gin.go:633
+#	0x100b74053	github.com/gin-gonic/gin.(*Engine).ServeHTTP+0x153								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/gin.go:589
+#	0x100a3236f	net/http.serverHandler.ServeHTTP+0xaf										/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3311
+#	0x100a1640b	net/http.(*conn).serve+0x51b											/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:2073
+

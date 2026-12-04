@@ -1,0 +1,21 @@
+File: qpub-server
+Type: delay
+Time: 2026-12-04 12:16:06 +0330
+Duration: 10.01s, Total samples = 6771.33s (67678.84%)
+Showing nodes accounting for 6768.84s, 100% of 6771.33s total
+Dropped 178 nodes (cum <= 33.86s)
+      flat  flat%   sum%        cum   cum%
+  6692.40s 98.83% 98.83%   6705.97s 99.03%  sync.(*Mutex).Unlock (partial-inline)
+    40.93s   0.6% 99.44%     40.93s   0.6%  runtime.unlock (inline)
+    35.52s  0.52%   100%   6616.36s 97.71%  sync.(*RWMutex).Unlock
+         0     0%   100%   6480.80s 95.71%  github.com/qpubio/qpub-server/internal/application/service/messaging/connection.(*Service).Send
+         0     0%   100%   6716.78s 99.19%  github.com/qpubio/qpub-server/internal/application/service/messaging/egress.(*Pipeline).Start.gowrap1
+         0     0%   100%   6732.20s 99.42%  github.com/qpubio/qpub-server/internal/application/service/messaging/egress.(*Pipeline).deliver
+         0     0%   100%   6732.29s 99.42%  github.com/qpubio/qpub-server/internal/application/service/messaging/egress.(*Pipeline).run
+         0     0%   100%    143.40s  2.12%  github.com/qpubio/qpub-server/internal/application/service/messaging/telemetry.(*Service).Record
+         0     0%   100%    116.61s  1.72%  github.com/qpubio/qpub-server/internal/domain/messaging/telemetry.NewEvent
+         0     0%   100%   6473.84s 95.61%  github.com/qpubio/qpub-server/internal/infrastructure/repository/messaging/connection.(*repository).Store
+         0     0%   100%   6463.68s 95.46%  github.com/qpubio/qpub-server/internal/infrastructure/repository/messaging/connection.(*repository).Store.deferwrap1
+         0     0%   100%    143.26s  2.12%  github.com/qpubio/qpub-server/internal/infrastructure/repository/messaging/telemetry.(*repository).RecordOutboundDelivered
+         0     0%   100%    121.78s  1.80%  github.com/qpubio/qpub-server/internal/shared/id.(*Generator).NewULID
+         0     0%   100%    121.78s  1.80%  github.com/qpubio/qpub-server/internal/shared/id.NewULID (inline)

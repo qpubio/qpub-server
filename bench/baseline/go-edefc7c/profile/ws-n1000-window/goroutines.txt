@@ -1,0 +1,206 @@
+goroutine profile: total 3032
+1001 @ 0x10429398c 0x1042273f0 0x104226f64 0x104826b60 0x10429b7d4
+#	0x104826b5f	github.com/qpubio/qpub-server/internal/api/websocket/handler.(*Handler).pingWebSocket+0x7f	/Users/ali/Dev/qpub/qpub-server/internal/api/websocket/handler/handler.go:289
+
+1001 @ 0x10429398c 0x104257c10 0x104292ba0 0x1042e8558 0x1042e9144 0x1042e9135 0x104367818 0x1043703b4 0x1043e81a0 0x1043e82e8 0x10481e374 0x10481ff00 0x104820c48 0x1048211cc 0x104826488 0x10429b7d4
+#	0x104292b9f	internal/poll.runtime_pollWait+0x9f									/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/netpoll.go:351
+#	0x1042e8557	internal/poll.(*pollDesc).wait+0x27									/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1042e9143	internal/poll.(*pollDesc).waitRead+0x233								/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1042e9134	internal/poll.(*FD).Read+0x224										/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:165
+#	0x104367817	net.(*netFD).Read+0x27											/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/fd_posix.go:68
+#	0x1043703b3	net.(*conn).Read+0x33											/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/net.go:196
+#	0x1043e819f	bufio.(*Reader).fill+0xdf										/opt/homebrew/Cellar/go/1.26.4/libexec/src/bufio/bufio.go:113
+#	0x1043e82e7	bufio.(*Reader).Peek+0x57										/opt/homebrew/Cellar/go/1.26.4/libexec/src/bufio/bufio.go:152
+#	0x10481e373	github.com/gorilla/websocket.(*Conn).read+0x23								/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gorilla/websocket@v1.5.3/conn.go:371
+#	0x10481feff	github.com/gorilla/websocket.(*Conn).advanceFrame+0x5f							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gorilla/websocket@v1.5.3/conn.go:809
+#	0x104820c47	github.com/gorilla/websocket.(*Conn).NextReader+0x87							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gorilla/websocket@v1.5.3/conn.go:1009
+#	0x1048211cb	github.com/gorilla/websocket.(*Conn).ReadMessage+0x1b							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gorilla/websocket@v1.5.3/conn.go:1093
+#	0x104826487	github.com/qpubio/qpub-server/internal/api/websocket/handler.(*Handler).readWebSocketMessages+0x107	/Users/ali/Dev/qpub/qpub-server/internal/api/websocket/handler/handler.go:240
+
+933 @ 0x10429398c 0x104272b54 0x104272b35 0x104295428 0x1042a61b0 0x1042a7b4c 0x1042a7afd 0x1042a7af9 0x10467fac4 0x10466f654 0x1046776b4 0x10467758c 0x10429b7d4
+#	0x104295427	internal/sync.runtime_SemacquireMutex+0x27									/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/sema.go:95
+#	0x1042a61af	internal/sync.(*Mutex).lockSlow+0x16f										/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/sync/mutex.go:149
+#	0x1042a7b4b	internal/sync.(*Mutex).Lock+0x6b										/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/sync/mutex.go:70
+#	0x1042a7afc	sync.(*Mutex).Lock+0x1c												/opt/homebrew/Cellar/go/1.26.4/libexec/src/sync/mutex.go:46
+#	0x1042a7af8	sync.(*RWMutex).Lock+0x18											/opt/homebrew/Cellar/go/1.26.4/libexec/src/sync/rwmutex.go:150
+#	0x10467fac3	github.com/qpubio/qpub-server/internal/infrastructure/repository/messaging/connection.(*repository).Store+0x43	/Users/ali/Dev/qpub/qpub-server/internal/infrastructure/repository/messaging/connection/repository.go:35
+#	0x10466f653	github.com/qpubio/qpub-server/internal/application/service/messaging/connection.(*Service).Send+0x3d3		/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/connection/service.go:127
+#	0x1046776b3	github.com/qpubio/qpub-server/internal/application/service/messaging/egress.(*Pipeline).deliver+0x53		/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/egress/pipeline.go:136
+#	0x10467758b	github.com/qpubio/qpub-server/internal/application/service/messaging/egress.(*Pipeline).run+0x5b		/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/egress/pipeline.go:130
+
+66 @ 0x10429398c 0x104271fbc 0x1046775d0 0x10429b7d4
+#	0x1046775cf	github.com/qpubio/qpub-server/internal/application/service/messaging/egress.(*Pipeline).run+0x9f	/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/egress/pipeline.go:126
+
+3 @ 0x10429398c 0x104257c10 0x104292ba0 0x1042e8558 0x1042e9a44 0x1042e9a35 0x1043683c8 0x104377a44 0x104376f8c 0x104456ef4 0x104456bb0 0x1045afae4 0x1045afa29 0x104834478 0x10429b7d4
+#	0x104292b9f	internal/poll.runtime_pollWait+0x9f						/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/netpoll.go:351
+#	0x1042e8557	internal/poll.(*pollDesc).wait+0x27						/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1042e9a43	internal/poll.(*pollDesc).waitRead+0x213					/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1042e9a34	internal/poll.(*FD).Accept+0x204						/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:613
+#	0x1043683c7	net.(*netFD).accept+0x27							/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/fd_unix.go:150
+#	0x104377a43	net.(*TCPListener).accept+0x23							/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/tcpsock_posix.go:159
+#	0x104376f8b	net.(*TCPListener).Accept+0x2b							/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/tcpsock.go:387
+#	0x104456ef3	net/http.(*Server).Serve+0x243							/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3434
+#	0x104456baf	net/http.(*Server).ListenAndServe+0x7f						/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3360
+#	0x1045afae3	net/http.ListenAndServe+0x1c3							/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3675
+#	0x1045afa28	github.com/gin-gonic/gin.(*Engine).Run+0x108					/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gin-gonic/gin@v1.10.0/gin.go:399
+#	0x104834477	github.com/qpubio/qpub-server/internal/bootstrap.(*App).startServer+0x1d7	/Users/ali/Dev/qpub/qpub-server/internal/bootstrap/server.go:86
+
+3 @ 0x10429398c 0x1042957f4 0x1042957d5 0x1042a6554 0x1045f0428 0x10429b7d4
+#	0x1042957d4	sync.runtime_notifyListWait+0x174			/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/sema.go:617
+#	0x1042a6553	sync.(*Cond).Wait+0xa3					/opt/homebrew/Cellar/go/1.26.4/libexec/src/sync/cond.go:71
+#	0x1045f0427	github.com/nats-io/nats%2ego.(*Conn).waitForMsgs+0xd7	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/nats-io/nats.go@v1.37.0/nats.go:3113
+
+1 @ 0x10425466c 0x104292794 0x104847a74 0x1048478a0 0x104845094 0x104859e54 0x10485a6c4 0x104453db8 0x104455740 0x10446e370 0x10445240c 0x10429b7d4
+#	0x104847a73	runtime/pprof.writeRuntimeProfile+0xb3	/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/pprof/pprof.go:851
+#	0x10484789f	runtime/pprof.writeGoroutine+0x4f	/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/pprof/pprof.go:784
+#	0x104845093	runtime/pprof.(*Profile).WriteTo+0x143	/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/pprof/pprof.go:408
+#	0x104859e53	net/http/pprof.handler.ServeHTTP+0x413	/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/pprof/pprof.go:273
+#	0x10485a6c3	net/http/pprof.Index+0xa3		/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/pprof/pprof.go:397
+#	0x104453db7	net/http.HandlerFunc.ServeHTTP+0x37	/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:2286
+#	0x10445573f	net/http.(*ServeMux).ServeHTTP+0x18f	/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:2828
+#	0x10446e36f	net/http.serverHandler.ServeHTTP+0xaf	/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3311
+#	0x10445240b	net/http.(*conn).serve+0x51b		/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:2073
+
+1 @ 0x104258c50 0x104296198 0x10430730c 0x10429b7d4
+#	0x104296197	os/signal.signal_recv+0x107	/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/sigqueue.go:149
+#	0x10430730b	os/signal.loop+0x1b		/opt/homebrew/Cellar/go/1.26.4/libexec/src/os/signal/signal_unix.go:23
+
+1 @ 0x10429398c 0x1042273f0 0x104226f44 0x10485d848 0x10425e354 0x10429b7d4
+#	0x10485d847	main.main+0x157		/Users/ali/Dev/qpub/qpub-server/cmd/server/main.go:29
+#	0x10425e353	runtime.main+0x2b3	/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/proc.go:290
+
+1 @ 0x10429398c 0x1042273f0 0x104226f64 0x1045c7024 0x10429b7d4
+#	0x1045c7023	gopkg.in/natefinch/lumberjack%2ev2.(*Logger).millRun+0x43	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/gopkg.in/natefinch/lumberjack.v2@v2.2.1/lumberjack.go:379
+
+1 @ 0x10429398c 0x1042273f0 0x104226f64 0x1045f1c78 0x10429b7d4
+#	0x1045f1c77	github.com/nats-io/nats%2ego.(*Conn).flusher+0xc7	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/nats-io/nats.go@v1.37.0/nats.go:3464
+
+1 @ 0x10429398c 0x1042273f0 0x104226f64 0x10460609c 0x10429b7d4
+#	0x10460609b	github.com/go-redis/redis/internal/pool.(*ConnPool).reaper+0x6b	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/go-redis/redis@v6.15.9+incompatible/internal/pool/pool.go:449
+
+1 @ 0x10429398c 0x104257c10 0x104292ba0 0x1042e8558 0x1042e9144 0x1042e9135 0x104367818 0x1043703b4 0x10444d2dc 0x1043e81a0 0x1043e82e8 0x104452538 0x10429b7d4
+#	0x104292b9f	internal/poll.runtime_pollWait+0x9f		/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/netpoll.go:351
+#	0x1042e8557	internal/poll.(*pollDesc).wait+0x27		/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1042e9143	internal/poll.(*pollDesc).waitRead+0x233	/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1042e9134	internal/poll.(*FD).Read+0x224			/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:165
+#	0x104367817	net.(*netFD).Read+0x27				/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/fd_posix.go:68
+#	0x1043703b3	net.(*conn).Read+0x33				/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/net.go:196
+#	0x10444d2db	net/http.(*connReader).Read+0x22b		/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:812
+#	0x1043e819f	bufio.(*Reader).fill+0xdf			/opt/homebrew/Cellar/go/1.26.4/libexec/src/bufio/bufio.go:113
+#	0x1043e82e7	bufio.(*Reader).Peek+0x57			/opt/homebrew/Cellar/go/1.26.4/libexec/src/bufio/bufio.go:152
+#	0x104452537	net/http.(*conn).serve+0x647			/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:2109
+
+1 @ 0x10429398c 0x104257c10 0x104292ba0 0x1042e8558 0x1042e9144 0x1042e9135 0x104367818 0x1043703b4 0x1045ec258 0x1045f0258 0x10429b7d4
+#	0x104292b9f	internal/poll.runtime_pollWait+0x9f			/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/netpoll.go:351
+#	0x1042e8557	internal/poll.(*pollDesc).wait+0x27			/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1042e9143	internal/poll.(*pollDesc).waitRead+0x233		/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1042e9134	internal/poll.(*FD).Read+0x224				/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:165
+#	0x104367817	net.(*netFD).Read+0x27					/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/fd_posix.go:68
+#	0x1043703b3	net.(*conn).Read+0x33					/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/net.go:196
+#	0x1045ec257	github.com/nats-io/nats%2ego.(*natsReader).Read+0x87	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/nats-io/nats.go@v1.37.0/nats.go:1979
+#	0x1045f0257	github.com/nats-io/nats%2ego.(*Conn).readLoop+0xd7	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/nats-io/nats.go@v1.37.0/nats.go:3071
+
+1 @ 0x10429398c 0x104257c10 0x104292ba0 0x1042e8558 0x1042e9a44 0x1042e9a35 0x1043683c8 0x104377a44 0x104376f8c 0x104456ef4 0x104456bb0 0x10485d96c 0x10429b7d4
+#	0x104292b9f	internal/poll.runtime_pollWait+0x9f		/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/netpoll.go:351
+#	0x1042e8557	internal/poll.(*pollDesc).wait+0x27		/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:84
+#	0x1042e9a43	internal/poll.(*pollDesc).waitRead+0x213	/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_poll_runtime.go:89
+#	0x1042e9a34	internal/poll.(*FD).Accept+0x204		/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:613
+#	0x1043683c7	net.(*netFD).accept+0x27			/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/fd_unix.go:150
+#	0x104377a43	net.(*TCPListener).accept+0x23			/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/tcpsock_posix.go:159
+#	0x104376f8b	net.(*TCPListener).Accept+0x2b			/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/tcpsock.go:387
+#	0x104456ef3	net/http.(*Server).Serve+0x243			/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3434
+#	0x104456baf	net/http.(*Server).ListenAndServe+0x7f		/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3360
+#	0x10485d96b	net/http.ListenAndServe+0x3b			/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:3675
+
+1 @ 0x10429398c 0x104271fbc 0x1045c9740 0x10429b7d4
+#	0x1045c973f	github.com/qpubio/qpub-server/internal/api/websocket.(*Server).maintenanceLoop+0xbf	/Users/ali/Dev/qpub/qpub-server/internal/api/websocket/server.go:63
+
+1 @ 0x10429398c 0x104271fbc 0x10461a5e0 0x10429b7d4
+#	0x10461a5df	database/sql.(*DB).connectionCleaner+0x8f	/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:1104
+
+1 @ 0x10429398c 0x104271fbc 0x10461ad24 0x10429b7d4
+#	0x10461ad23	database/sql.(*DB).connectionOpener+0x83	/opt/homebrew/Cellar/go/1.26.4/libexec/src/database/sql/sql.go:1261
+
+1 @ 0x10429398c 0x104271fbc 0x1046796d8 0x10429b7d4
+#	0x1046796d7	github.com/qpubio/qpub-server/internal/application/service/messaging/telemetry/snapshot.(*Service).syncLoop+0x67	/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/telemetry/snapshot/service.go:68
+
+1 @ 0x10429398c 0x104271fbc 0x10468d71c 0x10429b7d4
+#	0x10468d71b	github.com/qpubio/qpub-server/internal/application/service/queue/runtime.(*Service).workerLoop+0xeb	/Users/ali/Dev/qpub/qpub-server/internal/application/service/queue/runtime/service.go:100
+
+1 @ 0x10429398c 0x104271fbc 0x10468f694 0x10429b7d4
+#	0x10468f693	github.com/robfig/cron/v3.(*Cron).run+0x373	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/robfig/cron/v3@v3.0.1/cron.go:263
+
+1 @ 0x10429398c 0x104271fbc 0x104693d88 0x10429b7d4
+#	0x104693d87	github.com/qpubio/qpub-server/internal/application/service/queue/schedule.(*Service).runLeadershipTakeover+0xb7	/Users/ali/Dev/qpub/qpub-server/internal/application/service/queue/schedule/service.go:99
+
+1 @ 0x10429398c 0x104271fbc 0x104694238 0x10429b7d4
+#	0x104694237	github.com/qpubio/qpub-server/internal/application/service/queue/schedule.(*Service).runSchedulerLoop+0xb7	/Users/ali/Dev/qpub/qpub-server/internal/application/service/queue/schedule/service.go:148
+
+1 @ 0x10429398c 0x104271fbc 0x104694f20 0x10429b7d4
+#	0x104694f1f	github.com/qpubio/qpub-server/internal/application/service/queue/schedule.(*Service).startLeaderHeartbeat.func1+0x10f	/Users/ali/Dev/qpub/qpub-server/internal/application/service/queue/schedule/service.go:241
+
+1 @ 0x10429398c 0x104271fbc 0x1046b3f68 0x10429b7d4
+#	0x1046b3f67	github.com/qpubio/qpub-server/internal/bootstrap/modules.(*InstanceServiceManager).startHeartbeat.func1+0x107	/Users/ali/Dev/qpub/qpub-server/internal/bootstrap/modules/instance_module.go:76
+
+1 @ 0x10429398c 0x104272b54 0x104272b35 0x104295428 0x1042a61b0 0x1042a7b4c 0x1042a7afd 0x1042a7af9 0x10467fac4 0x10466f654 0x10466ead8 0x104672ddc 0x10467288c 0x1048299d8 0x104827398 0x10429b7d4
+#	0x104295427	internal/sync.runtime_SemacquireMutex+0x27										/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/sema.go:95
+#	0x1042a61af	internal/sync.(*Mutex).lockSlow+0x16f											/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/sync/mutex.go:149
+#	0x1042a7b4b	internal/sync.(*Mutex).Lock+0x6b											/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/sync/mutex.go:70
+#	0x1042a7afc	sync.(*Mutex).Lock+0x1c													/opt/homebrew/Cellar/go/1.26.4/libexec/src/sync/mutex.go:46
+#	0x1042a7af8	sync.(*RWMutex).Lock+0x18												/opt/homebrew/Cellar/go/1.26.4/libexec/src/sync/rwmutex.go:150
+#	0x10467fac3	github.com/qpubio/qpub-server/internal/infrastructure/repository/messaging/connection.(*repository).Store+0x43		/Users/ali/Dev/qpub/qpub-server/internal/infrastructure/repository/messaging/connection/repository.go:35
+#	0x10466f653	github.com/qpubio/qpub-server/internal/application/service/messaging/connection.(*Service).Send+0x3d3			/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/connection/service.go:127
+#	0x10466ead7	github.com/qpubio/qpub-server/internal/application/service/messaging/client.(*Service).SendMessage+0x107		/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/client/service.go:120
+#	0x104672ddb	github.com/qpubio/qpub-server/internal/application/service/messaging/publication.(*Service).sendPublishState+0x35b	/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/publication/service.go:172
+#	0x10467288b	github.com/qpubio/qpub-server/internal/application/service/messaging/publication.(*Service).Publish+0x1eb		/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/publication/service.go:63
+#	0x1048299d7	github.com/qpubio/qpub-server/internal/api/websocket/handler.(*Handler).handlePublishMessage+0x857			/Users/ali/Dev/qpub/qpub-server/internal/api/websocket/handler/handler.go:754
+#	0x104827397	github.com/qpubio/qpub-server/internal/api/websocket/handler.(*Handler).handleMessage+0x2b7				/Users/ali/Dev/qpub/qpub-server/internal/api/websocket/handler/handler.go:375
+
+1 @ 0x10429398c 0x1042957f4 0x1042957d5 0x1042a6554 0x1045efe5c 0x10429b7d4
+#	0x1042957d4	sync.runtime_notifyListWait+0x174						/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/sema.go:617
+#	0x1042a6553	sync.(*Cond).Wait+0xa3								/opt/homebrew/Cellar/go/1.26.4/libexec/src/sync/cond.go:71
+#	0x1045efe5b	github.com/nats-io/nats%2ego.(*asyncCallbacksHandler).asyncCBDispatcher+0x8b	/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/nats-io/nats.go@v1.37.0/nats.go:2996
+
+1 @ 0x104297ad0 0x1042d2f84 0x1042d21a8 0x1042e90b0 0x1042e909d 0x1042e9005 0x104367818 0x1043703b4 0x10444cd38 0x10429b7d4
+#	0x104297acf	syscall.syscalln+0x1f				/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/sys_darwin.go:38
+#	0x1042d2f83	syscall.syscall+0x23				/opt/homebrew/Cellar/go/1.26.4/libexec/src/syscall/syscall_darwin.go:365
+#	0x1042d21a7	syscall.read+0x47				/opt/homebrew/Cellar/go/1.26.4/libexec/src/syscall/zsyscall_darwin_arm64.go:1245
+#	0x1042e90af	syscall.Read+0x19f				/opt/homebrew/Cellar/go/1.26.4/libexec/src/syscall/syscall_unix.go:183
+#	0x1042e909c	internal/poll.ignoringEINTRIO+0x18c		/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:738
+#	0x1042e9004	internal/poll.(*FD).Read+0xf4			/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:161
+#	0x104367817	net.(*netFD).Read+0x27				/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/fd_posix.go:68
+#	0x1043703b3	net.(*conn).Read+0x33				/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/net.go:196
+#	0x10444cd37	net/http.(*connReader).backgroundRead+0x37	/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/http/server.go:702
+
+1 @ 0x104297ad0 0x1042d2f84 0x1042d2808 0x1042e95ac 0x1042e95a1 0x1042e9541 0x1043678f8 0x104370534 0x10481e660 0x10481f540 0x10481fd78 0x104826298 0x10466f548 0x1046776b4 0x10467758c 0x10429b7d4
+#	0x104297acf	syscall.syscalln+0x1f											/opt/homebrew/Cellar/go/1.26.4/libexec/src/runtime/sys_darwin.go:38
+#	0x1042d2f83	syscall.syscall+0x23											/opt/homebrew/Cellar/go/1.26.4/libexec/src/syscall/syscall_darwin.go:365
+#	0x1042d2807	syscall.write+0x47											/opt/homebrew/Cellar/go/1.26.4/libexec/src/syscall/zsyscall_darwin_arm64.go:1709
+#	0x1042e95ab	syscall.Write+0x1ab											/opt/homebrew/Cellar/go/1.26.4/libexec/src/syscall/syscall_unix.go:211
+#	0x1042e95a0	internal/poll.ignoringEINTRIO+0x1a0									/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:738
+#	0x1042e9540	internal/poll.(*FD).Write+0x140										/opt/homebrew/Cellar/go/1.26.4/libexec/src/internal/poll/fd_unix.go:374
+#	0x1043678f7	net.(*netFD).Write+0x27											/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/fd_posix.go:109
+#	0x104370533	net.(*conn).Write+0x33											/opt/homebrew/Cellar/go/1.26.4/libexec/src/net/net.go:208
+#	0x10481e65f	github.com/gorilla/websocket.(*Conn).write+0x23f							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gorilla/websocket@v1.5.3/conn.go:392
+#	0x10481f53f	github.com/gorilla/websocket.(*messageWriter).flushFrame+0x30f						/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gorilla/websocket@v1.5.3/conn.go:621
+#	0x10481fd77	github.com/gorilla/websocket.(*Conn).WriteMessage+0xe7							/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/gorilla/websocket@v1.5.3/conn.go:770
+#	0x104826297	github.com/qpubio/qpub-server/internal/api/websocket/handler.(*Handler).HandleConnection.func2+0x37	/Users/ali/Dev/qpub/qpub-server/internal/api/websocket/handler/handler.go:139
+#	0x10466f547	github.com/qpubio/qpub-server/internal/application/service/messaging/connection.(*Service).Send+0x2c7	/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/connection/service.go:119
+#	0x1046776b3	github.com/qpubio/qpub-server/internal/application/service/messaging/egress.(*Pipeline).deliver+0x53	/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/egress/pipeline.go:136
+#	0x10467758b	github.com/qpubio/qpub-server/internal/application/service/messaging/egress.(*Pipeline).run+0x5b	/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/egress/pipeline.go:130
+
+1 @ 0x1045bc7cc 0x104673d94 0x104673dc9 0x104677974 0x10467758c 0x10429b7d4
+#	0x1045bc7cb	github.com/qpubio/qpub-server/internal/shared/clock.(*UTCService).Now+0x6b				/Users/ali/Dev/qpub/qpub-server/internal/shared/clock/utc.go:17
+#	0x104673d93	github.com/qpubio/qpub-server/internal/shared/clock.Now+0x83						/Users/ali/Dev/qpub/qpub-server/internal/shared/clock/service.go:41
+#	0x104673dc8	github.com/qpubio/qpub-server/internal/domain/messaging/telemetry.NewEvent+0xb8				/Users/ali/Dev/qpub/qpub-server/internal/domain/messaging/telemetry/model.go:38
+#	0x104677973	github.com/qpubio/qpub-server/internal/application/service/messaging/egress.(*Pipeline).deliver+0x313	/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/egress/pipeline.go:160
+#	0x10467758b	github.com/qpubio/qpub-server/internal/application/service/messaging/egress.(*Pipeline).run+0x5b	/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/egress/pipeline.go:130
+
+1 @ 0x104676040 0x104675af4 0x104675960 0x1046769d0 0x10467d730 0x1045f076c 0x10429b7d4
+#	0x10467603f	github.com/qpubio/qpub-server/internal/application/service/messaging/router.(*Service).subscriptionBuffer+0x1ff			/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/router/service.go:254
+#	0x104675af3	github.com/qpubio/qpub-server/internal/application/service/messaging/router.(*Service).deliverToSubscriber+0x63			/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/router/service.go:215
+#	0x10467595f	github.com/qpubio/qpub-server/internal/application/service/messaging/router.(*Service).OnBrokerMessage+0x1ef			/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/router/service.go:198
+#	0x1046769cf	github.com/qpubio/qpub-server/internal/application/service/messaging/router.(*Service).EnsureChannelListening.func1+0x1af	/Users/ali/Dev/qpub/qpub-server/internal/application/service/messaging/router/service.go:345
+#	0x10467d72f	github.com/qpubio/qpub-server/internal/infrastructure/repository/messaging/broker.(*repository).Subscribe.func1+0x11f		/Users/ali/Dev/qpub/qpub-server/internal/infrastructure/repository/messaging/broker/repository.go:60
+#	0x1045f076b	github.com/nats-io/nats%2ego.(*Conn).waitForMsgs+0x41b										/var/folders/sd/9g70wjgs5gvdhg8pg_wbqh1w0000gn/T/cursor-sandbox-cache/6bb4147517d56b233ee093b7748cd3ca/go-mod/github.com/nats-io/nats.go@v1.37.0/nats.go:3155
+

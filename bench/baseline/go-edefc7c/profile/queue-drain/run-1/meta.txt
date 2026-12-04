@@ -1,0 +1,14 @@
+scenario queue-drain
+run 1
+command qpub-bench queue -jobs 40000 -c 32
+started 2026-12-04T08:49:12Z
+uptime 12:19  up 3 days, 19:07, 3 users, load averages: 122.57 60.85 37.46
+top CPU consumers before the run:
+508.7 /Applications/V2Box.app/Contents/PlugIns/PacketTunnel.appex/Contents/MacOS/PacketTunnel
+ 61.9 /System/Applications/News.app/Contents/PlugIns/NewsToday2.appex/Contents/MacOS/NewsToday2
+ 36.8 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+ 31.9 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Renderer).app/Contents/MacOS/Cursor Helper (Renderer)
+ 20.6 /usr/libexec/syspolicyd
+ 16.8 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 14.8 /System/Library/PrivateFrameworks/Categories.framework/Versions/A/XPCServices/CategoriesService.xpc/Contents/MacOS/CategoriesService
+ 13.7 /System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared

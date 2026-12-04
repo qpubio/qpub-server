@@ -1,0 +1,13 @@
+package main
+
+import (
+	"net/http"
+	_ "net/http/pprof"
+	"runtime"
+)
+
+func init() {
+	runtime.SetBlockProfileRate(10_000)
+	runtime.SetMutexProfileFraction(10)
+	go http.ListenAndServe("127.0.0.1:6060", nil)
+}

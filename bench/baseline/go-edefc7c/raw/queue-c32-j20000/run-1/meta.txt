@@ -1,0 +1,14 @@
+scenario queue-c32-j20000
+run 1
+command qpub-bench queue -jobs 20000 -warmup-jobs 1000 -c 32 -batch 1
+started 2026-12-04T09:50:35Z
+uptime 13:20  up 3 days, 20:08, 3 users, load averages: 34.63 25.49 22.38
+top CPU consumers before the run:
+312.3 /Applications/V2Box.app/Contents/PlugIns/PacketTunnel.appex/Contents/MacOS/PacketTunnel
+ 32.3 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+ 19.3 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 10.8 Cursor Helper (Plugin): extension-host (user) qpub-server [5-67]
+ 10.5 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/Support/fseventsd
+  8.2 postgres: qpub qpub 127.0.0.1(51838) idle
+  5.2 /Users/ali/Dev/qpub/qpub-server/bench/baseline/go-edefc7c/.run/bin/qpub-server
+  5.1 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Renderer).app/Contents/MacOS/Cursor Helper (Renderer)
