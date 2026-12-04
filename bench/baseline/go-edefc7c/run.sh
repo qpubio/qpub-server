@@ -6,8 +6,6 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 run="$here/.run"
-server_bin="${SERVER_BIN:-$run/bin/qpub-server}"
-server_env="${SERVER_ENV:-$here/server.env}"
 scenario="$1" n="$2" kind="$3"
 shift 3
 out="${RAW_DIR:-$here/raw}/$scenario/run-$n"
@@ -17,25 +15,8 @@ ulimit -n 10240
 
 "$here/deps.sh" reset
 
-(
-  cd "$run/srv"
-  # shellcheck disable=SC2046
-  env -i PATH="$PATH" HOME="$HOME" $(grep -v '^#' "$server_env" | xargs) APP_LOG_DIR="$run/srv/logs" \
-    nohup "$server_bin" >"$run/srv/stdout.txt" 2>&1 &
-  echo $! >"$run/srv.pid"
-)
-pid="$(cat "$run/srv.pid")"
-stop_server() {
-  kill "$pid" 2>/dev/null || true
-  for _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.1; done
-  kill -9 "$pid" 2>/dev/null || true
-}
-trap stop_server EXIT
-
-for port in 8091 8111 8131; do
-  for _ in $(seq 150); do curl -fs "http://127.0.0.1:$port/health" >/dev/null && break; sleep 0.1; done
-  curl -fs "http://127.0.0.1:$port/health" >/dev/null || { echo "server not healthy on :$port" >&2; tail -20 "$run/srv/stdout.txt" >&2; exit 1; }
-done
+trap '"$here/server.sh" stop' EXIT
+"$here/server.sh" start
 
 {
   echo "scenario $scenario"
@@ -55,7 +36,7 @@ if [ "$kind" = queue ]; then
     -c "select status, count(*) from jobs group by status order by status" >"$out/db-jobs.txt"
 fi
 
-stop_server
+"$here/server.sh" stop
 trap - EXIT
 {
   echo "server stdout lines $(wc -l <"$run/srv/stdout.txt")"
