@@ -28,6 +28,19 @@ pub enum AuthError {
 }
 
 impl Permission {
+    pub fn allows_subscribe(&self, resource: &str) -> bool {
+        let action = match resource {
+            CHANNEL_STATS => "stats",
+            CHANNEL_LOGS => "logs",
+            _ => "subscribe",
+        };
+        self.can(resource, action)
+    }
+
+    pub fn allows_publish(&self, resource: &str) -> bool {
+        self.can(resource, "publish")
+    }
+
     pub fn can(&self, resource: &str, action: &str) -> bool {
         if let Some(actions) = self.resources.get("*") {
             if contains_action(actions, ACTION_ALL) || contains_action(actions, action) {
@@ -87,16 +100,15 @@ pub fn permission_from_json(data: &[u8]) -> Result<Permission, AuthError> {
 }
 
 pub fn can_subscribe(data: &[u8], resource: &str) -> Result<bool, AuthError> {
-    let action = match resource {
-        CHANNEL_STATS => "stats",
-        CHANNEL_LOGS => "logs",
-        _ => "subscribe",
-    };
-    Ok(permission_from_json(data)?.can(resource, action))
+    Ok(permission_from_json(data)?.allows_subscribe(resource))
 }
 
 pub fn can_publish(data: &[u8], resource: &str) -> Result<bool, AuthError> {
-    Ok(permission_from_json(data)?.can(resource, "publish"))
+    Ok(permission_from_json(data)?.allows_publish(resource))
+}
+
+pub fn wildcard_permission() -> Permission {
+    permission_from_json(br#"{"*":["*"]}"#).expect("default permission")
 }
 
 /// `Authorization: Basic base64(publicId:secret)`.

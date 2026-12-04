@@ -1,7 +1,9 @@
 mod api;
 mod auth;
 mod config;
+mod ephemeral;
 mod id;
+mod raft;
 
 use std::net::SocketAddr;
 
@@ -17,19 +19,20 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = Config::from_env();
-    let control = tokio::net::TcpListener::bind(addr(cfg.port_control)).await?;
-    let rest = tokio::net::TcpListener::bind(addr(cfg.port_rest)).await?;
-    let websocket = tokio::net::TcpListener::bind(addr(cfg.port_websocket)).await?;
+    let state = api::AppState::new(cfg);
+    let control = tokio::net::TcpListener::bind(addr(state.cfg.port_control)).await?;
+    let rest = tokio::net::TcpListener::bind(addr(state.cfg.port_rest)).await?;
+    let websocket = tokio::net::TcpListener::bind(addr(state.cfg.port_websocket)).await?;
     eprintln!(
         "qpub-server listening control={} rest={} websocket={} control_auth={} hash_length={}",
         control.local_addr()?,
         rest.local_addr()?,
         websocket.local_addr()?,
-        !cfg.control_token.is_empty(),
-        cfg.hash_length
+        !state.cfg.control_token.is_empty(),
+        state.cfg.hash_length
     );
     tokio::try_join!(
-        axum::serve(control, api::control_router()),
+        axum::serve(control, api::control_router(state)),
         axum::serve(rest, api::rest_router()),
         axum::serve(websocket, api::ws_router()),
     )?;

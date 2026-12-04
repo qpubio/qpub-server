@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 const ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
 /// Internal tenant id. Not a connection index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ProjectId(pub i64);
 
@@ -48,6 +48,10 @@ impl std::error::Error for IdError {}
 impl PublicId {
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub fn from_encoded(value: String) -> Self {
+        PublicId(value)
     }
 }
 
