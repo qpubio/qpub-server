@@ -48,11 +48,7 @@ func runSummarize(args []string) {
 		for _, r := range runs {
 			vs = append(vs, num(r.raw, path))
 		}
-		slices.Sort(vs)
-		med := vs[len(vs)/2]
-		if len(vs)%2 == 0 {
-			med = (vs[len(vs)/2-1] + vs[len(vs)/2]) / 2
-		}
+		med := median(vs)
 		return fmt.Sprintf(format+" ("+format+" to "+format+")", med, vs[0], vs[len(vs)-1])
 	}
 	complete := func(runs []run) string {
@@ -120,25 +116,52 @@ func runSummarize(args []string) {
 				return out
 			}, phase, func(s string) string { return link(s) + " " + strings.TrimPrefix(phase, "cpu_cores_") })
 		}
-		fmt.Println("Postgres work per queue phase from pg_stat_database, median across runs.")
-		fmt.Println()
-		fmt.Println("| Scenario | Phase | New sessions/s | Avg active backends | Commits/s |")
-		fmt.Println("|---|---|---|---|---|")
+		showPG := false
 		for _, s := range qs {
-			for _, phase := range []string{"enqueue", "drain"} {
-				med := func(k string) float64 {
-					var vs []float64
-					for _, r := range byScenario[s] {
-						vs = append(vs, num(r.raw, "postgres_"+phase+"."+k))
-					}
-					slices.Sort(vs)
-					return vs[len(vs)/2]
+			for _, r := range byScenario[s] {
+				if _, ok := r.raw["postgres_enqueue"]; ok {
+					showPG = true
 				}
-				fmt.Printf("| %s | %s | %.0f | %.1f | %.0f |\n", link(s), phase, med("sessions_opened_per_s"), med("avg_active_backends"), med("commits_per_s"))
+				if _, ok := r.raw["postgres_drain"]; ok {
+					showPG = true
+				}
 			}
 		}
-		fmt.Println()
+		if showPG {
+			fmt.Println("Postgres work per queue phase from pg_stat_database, median across runs.")
+			fmt.Println()
+			fmt.Println("| Scenario | Phase | New sessions/s | Avg active backends | Commits/s |")
+			fmt.Println("|---|---|---|---|---|")
+			for _, s := range qs {
+				for _, phase := range []string{"enqueue", "drain"} {
+					med := func(k string) float64 {
+						var vs []float64
+						for _, r := range byScenario[s] {
+							vs = append(vs, num(r.raw, "postgres_"+phase+"."+k))
+						}
+						slices.Sort(vs)
+						return vs[len(vs)/2]
+					}
+					fmt.Printf("| %s | %s | %.0f | %.1f | %.0f |\n", link(s), phase, med("sessions_opened_per_s"), med("avg_active_backends"), med("commits_per_s"))
+				}
+			}
+			fmt.Println()
+		}
 	}
+}
+
+// median sorts vs. For an odd count it is the middle value. For an even count
+// it is the mean of the two middle values.
+func median(vs []float64) float64 {
+	slices.Sort(vs)
+	n := len(vs)
+	if n == 0 {
+		return 0
+	}
+	if n%2 == 1 {
+		return vs[n/2]
+	}
+	return (vs[n/2-1] + vs[n/2]) / 2
 }
 
 func cpuTable(scenarios []string, runs func(string) []map[string]any, field string, label func(string) string) {

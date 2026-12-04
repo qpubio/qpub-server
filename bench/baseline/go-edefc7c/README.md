@@ -128,6 +128,8 @@ SERVER_ENV="$PWD/profile/ws-tail-loglevel/server-logerror.env" RAW_DIR="$PWD/.ru
 
 `ENGINE=rust` exits before the runs when `GO_SRC` has no `Cargo.toml`. A Rust run skips Postgres, Redis, and NATS, deletes `.run/srv` before start, and uses `.run/rust/bin/qpub-server`. `server.sh start` and `server.sh stop` are the only start and stop path. `run.sh` calls them.
 
+After the drain, the queue scenario reads `GET /control/v1/tenants/:id/queues/:queue/jobs/counts` into `server_job_counts`. The bench queue completes 21,000 jobs, 20,000 measured and 1,000 warmup. `db-jobs.txt` is written for the Go engine. `summarize` prints the Postgres table only when a run recorded Postgres counters.
+
 ## Layout
 
 - `harness/` is the load generator, `qpub-bench`. It is a separate Go module that speaks only the public WebSocket, REST, and control protocols, so it can measure any server implementation.

@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,27 +32,38 @@ type opStats struct {
 }
 
 type queueResult struct {
-	Scenario       string             `json:"scenario"`
-	Kind           string             `json:"kind"`
-	StartedAt      time.Time          `json:"started_at"`
-	Config         queueConfig        `json:"config"`
-	Endpoints      endpoints          `json:"endpoints"`
-	EnqueueSeconds float64            `json:"enqueue_phase_s"`
-	DrainSeconds   float64            `json:"drain_phase_s"`
-	Enqueue        opStats            `json:"enqueue"`
-	Pull           opStats            `json:"pull"`
-	Ack            opStats            `json:"ack"`
-	EmptyPulls     int64              `json:"empty_pulls"`
-	JobsAcked      int64              `json:"jobs_acked"`
-	JobsPerSec     float64            `json:"drain_jobs_per_s"`
-	DuplicatePulls int64              `json:"duplicate_pulls"`
-	UnpulledJobs   int64              `json:"unpulled_jobs"`
-	CPUEnqueue     map[string]float64 `json:"cpu_cores_enqueue"`
-	CPUDrain       map[string]float64 `json:"cpu_cores_drain"`
-	PGEnqueue      map[string]float64 `json:"postgres_enqueue,omitempty"`
-	PGDrain        map[string]float64 `json:"postgres_drain,omitempty"`
-	ServerStats    json.RawMessage    `json:"server_stats"`
-	Complete       bool               `json:"complete"`
+	Scenario        string             `json:"scenario"`
+	Kind            string             `json:"kind"`
+	StartedAt       time.Time          `json:"started_at"`
+	Config          queueConfig        `json:"config"`
+	Endpoints       endpoints          `json:"endpoints"`
+	EnqueueSeconds  float64            `json:"enqueue_phase_s"`
+	DrainSeconds    float64            `json:"drain_phase_s"`
+	Enqueue         opStats            `json:"enqueue"`
+	Pull            opStats            `json:"pull"`
+	Ack             opStats            `json:"ack"`
+	EmptyPulls      int64              `json:"empty_pulls"`
+	JobsAcked       int64              `json:"jobs_acked"`
+	JobsPerSec      float64            `json:"drain_jobs_per_s"`
+	DuplicatePulls  int64              `json:"duplicate_pulls"`
+	UnpulledJobs    int64              `json:"unpulled_jobs"`
+	CPUEnqueue      map[string]float64 `json:"cpu_cores_enqueue"`
+	CPUDrain        map[string]float64 `json:"cpu_cores_drain"`
+	PGEnqueue       map[string]float64 `json:"postgres_enqueue,omitempty"`
+	PGDrain         map[string]float64 `json:"postgres_drain,omitempty"`
+	ServerStats     json.RawMessage    `json:"server_stats"`
+	ServerJobCounts *jobCounts         `json:"server_job_counts,omitempty"`
+	Complete        bool               `json:"complete"`
+}
+
+type jobCounts struct {
+	Pending   int64 `json:"pending"`
+	Scheduled int64 `json:"scheduled"`
+	Running   int64 `json:"running"`
+	Completed int64 `json:"completed"`
+	Failed    int64 `json:"failed"`
+	Cancelled int64 `json:"cancelled"`
+	DLQ       int64 `json:"dlq"`
 }
 
 type queueClient struct {
@@ -85,6 +97,14 @@ func (q *queueClient) pull(worker string, batch int) ([]pulledJob, int, error) {
 
 func (q *queueClient) ack(worker, jobID string) (int, error) {
 	return doJSON(q.http, "POST", q.base+"/jobs/"+jobID+"/ack", q.auth, map[string]any{"worker_id": worker}, nil)
+}
+
+func (q *queueClient) jobCounts(ep endpoints, tenantID, queue string) (jobCounts, error) {
+	var counts jobCounts
+	hdr := map[string]string{"Authorization": "Bearer " + ep.ControlToken}
+	url := ep.Control + "/control/v1/tenants/" + tenantID + "/queues/" + queue + "/jobs/counts"
+	_, err := doJSON(q.http, "GET", url, hdr, nil, &counts)
+	return counts, err
 }
 
 // recorder collects one operation's latencies and outcomes from many workers.
@@ -256,6 +276,12 @@ func runQueue(args []string) {
 	}
 	time.Sleep(700 * time.Millisecond)
 	res.ServerStats = serverStats(ep, tn)
+	counts, countsErr := q.jobCounts(ep, tn.ID, cfg.Queue)
+	if countsErr != nil {
+		fmt.Fprintf(os.Stderr, "job counts: %v\n", countsErr)
+	} else {
+		res.ServerJobCounts = &counts
+	}
 
 	errs := int64(0)
 	for _, s := range []opStats{res.Enqueue, res.Pull, res.Ack} {
@@ -263,7 +289,7 @@ func runQueue(args []string) {
 			errs += v
 		}
 	}
-	res.Complete = errs == 0 && res.Enqueue.OK == int64(cfg.Jobs) && acked == int64(cfg.Jobs) && dups == 0 && res.UnpulledJobs == 0
+	res.Complete = countsErr == nil && errs == 0 && res.Enqueue.OK == int64(cfg.Jobs) && acked == int64(cfg.Jobs) && dups == 0 && res.UnpulledJobs == 0
 	writeJSON(out, res)
 	fmt.Printf("%s: enqueue %.0f/s p99 %.2fms | drain %.0f jobs/s, pull p99 %.2fms, ack p99 %.2fms | empty pulls %d, errors %d, complete=%v\n",
 		scenario, res.Enqueue.PerSec, res.Enqueue.Latency.P99Ms, res.JobsPerSec, res.Pull.Latency.P99Ms, res.Ack.Latency.P99Ms,
