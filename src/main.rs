@@ -1,0 +1,39 @@
+mod api;
+mod config;
+
+use std::net::SocketAddr;
+
+use config::Config;
+
+#[tokio::main]
+async fn main() {
+    if let Err(err) = run().await {
+        eprintln!("qpub-server: {err}");
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let cfg = Config::from_env();
+    let control = tokio::net::TcpListener::bind(addr(cfg.port_control)).await?;
+    let rest = tokio::net::TcpListener::bind(addr(cfg.port_rest)).await?;
+    let websocket = tokio::net::TcpListener::bind(addr(cfg.port_websocket)).await?;
+    eprintln!(
+        "qpub-server listening control={} rest={} websocket={} control_auth={} hash_length={}",
+        control.local_addr()?,
+        rest.local_addr()?,
+        websocket.local_addr()?,
+        !cfg.control_token.is_empty(),
+        cfg.hash_length
+    );
+    tokio::try_join!(
+        axum::serve(control, api::control_router()),
+        axum::serve(rest, api::rest_router()),
+        axum::serve(websocket, api::ws_router()),
+    )?;
+    Ok(())
+}
+
+fn addr(port: u16) -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], port))
+}
