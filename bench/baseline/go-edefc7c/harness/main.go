@@ -20,12 +20,14 @@ func main() {
 		runQueue(os.Args[2:])
 	case "summarize":
 		runSummarize(os.Args[2:])
+	case "gate":
+		runGate(os.Args[2:])
 	default:
 		usage()
 	}
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: qpub-bench ws|queue|summarize [flags]")
+	fmt.Fprintln(os.Stderr, "usage: qpub-bench ws|queue|summarize|gate [flags]")
 	os.Exit(2)
 }

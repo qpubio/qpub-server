@@ -120,10 +120,24 @@ SERVER_ENV="$PWD/profile/ws-tail-loglevel/server-logerror.env" RAW_DIR="$PWD/.ru
   ./run.sh logerror 1 ws -subs 100 -mode rate -rate 1000 -warmup 5s -duration 30s
 ```
 
+## Engines
+
+`ENGINE` selects `go`, the default, or `rust`. `ENGINES` lists more than one engine. `all.sh` then runs every scenario on each engine inside the round. `GO_SRC` is the Go module `build.sh` compiles. It defaults to the repo root.
+
+`RUN_ID` writes `raw/` and `results.md` under `bench/runs/<RUN_ID>/`. With more than one engine, each engine writes `bench/runs/<RUN_ID>/<engine>/`. With `RUN_ID` unset, `all.sh` rewrites `raw/` and `results.md` in this directory.
+
+`ENGINE=rust` exits before the runs when `GO_SRC` has no `Cargo.toml`. A Rust run skips Postgres, Redis, and NATS, deletes `.run/srv` before start, and uses `.run/rust/bin/qpub-server`. `server.sh start` and `server.sh stop` are the only start and stop path. `run.sh` calls them.
+
+After the drain, the queue scenario reads `GET /control/v1/tenants/:id/queues/:queue/jobs/counts` into `server_job_counts`. The bench queue completes 21,000 jobs, 20,000 measured and 1,000 warmup. `db-jobs.txt` is written for the Go engine. `summarize` prints the Postgres table only when a run recorded Postgres counters.
+
+`qpub-bench gate <baseline-raw> <run-raw>` prints one line per cell. A throughput cell fails when the candidate median is below the baseline minimum. A latency cell fails when the median is above the baseline maximum. Lost deliveries fail when any run is above zero. The same command also fails a run with duplicate deliveries, duplicate pulls, unpulled jobs, subscribe retries, an incomplete run, or a server error line.
+
+`tests/contract/run.sh go` builds the Go server, starts it with `server.sh`, and runs the contract tests. `tests/contract/run.sh rust` does the same for the Rust binary.
+
 ## Layout
 
 - `harness/` is the load generator, `qpub-bench`. It is a separate Go module that speaks only the public WebSocket, REST, and control protocols, so it can measure any server implementation.
-- `server.env` is the server config. `deps.sh`, `build.sh`, `run.sh`, and `all.sh` drive the runs.
+- `server.env` is the server config. `deps.sh`, `build.sh`, `server.sh`, `run.sh`, and `all.sh` drive the runs.
 - `raw/build.txt` records the commit, source status, toolchain, host, and dependency versions.
 - `raw/<scenario>/run-<n>/` holds `harness.json` with every number, `stdout.txt`, `meta.txt` with the command, start time, load average, and top CPU processes, `server-log-summary.txt`, and `db-jobs.txt` for queue runs.
 - `raw/failures.txt` lists failed runs, and it is empty.
