@@ -132,6 +132,8 @@ After the drain, the queue scenario reads `GET /control/v1/tenants/:id/queues/:q
 
 `qpub-bench gate <baseline-raw> <run-raw>` prints one line per cell. A throughput cell fails when the candidate median is below the baseline minimum. A latency cell fails when the median is above the baseline maximum. Lost deliveries fail when any run is above zero. The same command also fails a run with duplicate deliveries, duplicate pulls, unpulled jobs, subscribe retries, an incomplete run, or a server error line.
 
+`tests/contract/run.sh go` builds the Go server, starts it with `server.sh`, and runs the contract tests. `tests/contract/run.sh rust` does the same for the Rust binary.
+
 ## Layout
 
 - `harness/` is the load generator, `qpub-bench`. It is a separate Go module that speaks only the public WebSocket, REST, and control protocols, so it can measure any server implementation.
