@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::watch;
 
 use crate::api::protocol;
 use crate::auth::{self, Permission};
@@ -179,19 +180,34 @@ async fn connection_loop(
 }
 
 async fn send_outbound(socket: &mut WebSocket, out: &ConnOut, item: Outbound) -> bool {
-    match item {
+    let message = match item {
         Outbound::Text(bytes) => {
             let nbytes = bytes.len();
             let Ok(text) = Utf8Bytes::try_from(bytes) else {
                 out.ack_written(nbytes);
                 return true;
             };
-            let ok = socket.send(Message::Text(text)).await.is_ok();
-            if ok {
-                out.ack_written(nbytes);
-            }
-            ok
+            (Message::Text(text), Some(nbytes))
         }
-        Outbound::Pong(payload) => socket.send(Message::Pong(payload.into())).await.is_ok(),
+        Outbound::Pong(payload) => (Message::Pong(payload.into()), None),
+    };
+    let sent = tokio::select! {
+        biased;
+        () = until_closed(out.closed_rx()) => false,
+        result = socket.send(message.0) => result.is_ok(),
+    };
+    if sent {
+        if let Some(nbytes) = message.1 {
+            out.ack_written(nbytes);
+        }
+    }
+    sent
+}
+
+async fn until_closed(mut closed: watch::Receiver<bool>) {
+    while !*closed.borrow() {
+        if closed.changed().await.is_err() {
+            return;
+        }
     }
 }
