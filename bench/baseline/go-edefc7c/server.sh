@@ -10,13 +10,28 @@ pidfile="$run/srv.pid"
 ports=(8091 8111 8131)
 
 start() {
+  local bin env_file
+  case "${ENGINE:-go}" in
+    go)
+      bin="${SERVER_BIN:-$run/bin/qpub-server}"
+      env_file="${SERVER_ENV:-$here/server.env}"
+      ;;
+    rust)
+      bin="${SERVER_BIN:-$run/rust/bin/qpub-server}"
+      env_file="${SERVER_ENV:-$here/server-rust.env}"
+      if [ -z "${SERVER_ENV:-}" ] && [ ! -f "$env_file" ]; then env_file=/dev/null; fi
+      ;;
+    *)
+      echo "unknown ENGINE $ENGINE, want go or rust" >&2
+      exit 2
+      ;;
+  esac
   for port in "${ports[@]}"; do
     if curl -fs "http://127.0.0.1:$port/health" >/dev/null; then
       echo "a server already answers /health on :$port" >&2
       exit 1
     fi
   done
-  local bin="${SERVER_BIN:-$run/bin/qpub-server}" env_file="${SERVER_ENV:-$here/server.env}"
   mkdir -p "$run/srv"
   (
     cd "$run/srv"
