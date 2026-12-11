@@ -15,6 +15,9 @@ repo="$(git -C "$here" rev-parse --show-toplevel)"
 bench="$repo/bench/baseline/go-edefc7c"
 export ENGINE="$engine"
 export RAW_DIR="$bench/.run/contract"
+if [ "$engine" = rust ]; then
+  export WIPE_RAFT_DATA=1
+fi
 mkdir -p "$RAW_DIR"
 
 "$bench/build.sh"
