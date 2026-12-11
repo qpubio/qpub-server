@@ -1,7 +1,8 @@
 //! The only writer of tenant, limit, and API-key state.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::fmt;
+use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 use rand::RngCore;
@@ -13,7 +14,7 @@ use crate::id::{self, ProjectId, PublicId};
 
 const SECRET_CHARSET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Tenant {
     pub id: ProjectId,
     pub public_id: PublicId,
@@ -21,14 +22,14 @@ pub struct Tenant {
     pub created_at: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Limits {
     pub inbound_per_second: i64,
     pub outbound_per_second: i64,
     pub updated_at: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum KeyStatus {
     Active,
     Inactive,
@@ -52,7 +53,7 @@ impl KeyStatus {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ApiKey {
     pub internal_id: i64,
     pub public_id: PublicId,
@@ -65,7 +66,7 @@ pub struct ApiKey {
     pub created_at: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Meta {
     hash_length: usize,
     tenants: BTreeMap<ProjectId, Tenant>,
@@ -75,7 +76,7 @@ pub struct Meta {
     next_key_id: i64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum MetaCommand {
     CreateTenant {
         id: ProjectId,
@@ -88,24 +89,57 @@ pub enum MetaCommand {
     CreateKey {
         tenant: ProjectId,
         name: String,
+        secret: String,
         permission: Permission,
         status: KeyStatus,
         expires_at: Option<String>,
     },
+    UpdateKey {
+        tenant: ProjectId,
+        internal_id: i64,
+        name: Option<String>,
+        permission: Option<Permission>,
+        status: Option<KeyStatus>,
+        expires_at: Option<Option<String>>,
+    },
+    DeleteKey {
+        tenant: ProjectId,
+        internal_id: i64,
+    },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub enum MetaResponse {
+    Applied(ApplyOutcome),
+    Rejected(ApplyError),
+}
+
+impl fmt::Display for MetaCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl fmt::Display for MetaResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum ApplyOutcome {
     Tenant(Tenant),
     Limits(Limits),
     Key(ApiKey),
+    Ack,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ApplyError {
     InvalidTenant,
     UnknownTenant,
     InvalidName,
+    UnknownKey,
 }
 
 impl Meta {
@@ -141,6 +175,22 @@ impl Meta {
     pub fn key(&self, internal_id: i64) -> Option<&ApiKey> {
         self.keys.get(&internal_id)
     }
+
+    pub fn key_by_public(&self, public: &str) -> Option<&ApiKey> {
+        self.keys.values().find(|k| k.public_id.as_str() == public)
+    }
+
+    pub fn keys_for_tenant(&self, tenant: ProjectId) -> Vec<ApiKey> {
+        self.keys
+            .values()
+            .filter(|k| k.tenant == tenant)
+            .cloned()
+            .collect()
+    }
+
+    pub fn list_tenants(&self) -> Vec<Tenant> {
+        self.tenants.values().cloned().collect()
+    }
 }
 
 /// Applies one command. Callers swap the resulting `Meta` into the snapshot.
@@ -155,10 +205,31 @@ pub fn apply(meta: &mut Meta, cmd: MetaCommand) -> Result<ApplyOutcome, ApplyErr
         MetaCommand::CreateKey {
             tenant,
             name,
+            secret,
             permission,
             status,
             expires_at,
-        } => create_key(meta, tenant, name, permission, status, expires_at),
+        } => create_key(meta, tenant, name, secret, permission, status, expires_at),
+        MetaCommand::UpdateKey {
+            tenant,
+            internal_id,
+            name,
+            permission,
+            status,
+            expires_at,
+        } => update_key(
+            meta,
+            tenant,
+            internal_id,
+            name,
+            permission,
+            status,
+            expires_at,
+        ),
+        MetaCommand::DeleteKey {
+            tenant,
+            internal_id,
+        } => delete_key(meta, tenant, internal_id),
     }
 }
 
@@ -199,10 +270,66 @@ fn set_limits(
     Ok(ApplyOutcome::Limits(limits))
 }
 
+fn update_key(
+    meta: &mut Meta,
+    tenant: ProjectId,
+    internal_id: i64,
+    name: Option<String>,
+    permission: Option<Permission>,
+    status: Option<KeyStatus>,
+    expires_at: Option<Option<String>>,
+) -> Result<ApplyOutcome, ApplyError> {
+    if !meta.tenants.contains_key(&tenant) {
+        return Err(ApplyError::UnknownTenant);
+    }
+    let Some(key) = meta.keys.get_mut(&internal_id) else {
+        return Err(ApplyError::UnknownKey);
+    };
+    if key.tenant != tenant {
+        return Err(ApplyError::UnknownKey);
+    }
+    if let Some(name) = name {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return Err(ApplyError::InvalidName);
+        }
+        key.name = name;
+    }
+    if let Some(permission) = permission {
+        key.permission = permission;
+    }
+    if let Some(status) = status {
+        key.status = status;
+    }
+    if let Some(expires_at) = expires_at {
+        key.expires_at = expires_at;
+    }
+    Ok(ApplyOutcome::Key(key.clone()))
+}
+
+fn delete_key(
+    meta: &mut Meta,
+    tenant: ProjectId,
+    internal_id: i64,
+) -> Result<ApplyOutcome, ApplyError> {
+    if !meta.tenants.contains_key(&tenant) {
+        return Err(ApplyError::UnknownTenant);
+    }
+    let Some(key) = meta.keys.get(&internal_id).cloned() else {
+        return Err(ApplyError::UnknownKey);
+    };
+    if key.tenant != tenant {
+        return Err(ApplyError::UnknownKey);
+    }
+    meta.keys.remove(&internal_id);
+    Ok(ApplyOutcome::Key(key))
+}
+
 fn create_key(
     meta: &mut Meta,
     tenant: ProjectId,
     name: String,
+    secret: String,
     permission: Permission,
     status: KeyStatus,
     expires_at: Option<String>,
@@ -221,7 +348,7 @@ fn create_key(
         public_id: PublicId::from_encoded(id::encode_base62_fixed(internal_id, meta.hash_length)),
         tenant,
         name,
-        secret: generate_secret(64),
+        secret,
         permission,
         status,
         expires_at,
@@ -229,6 +356,10 @@ fn create_key(
     };
     meta.keys.insert(internal_id, key.clone());
     Ok(ApplyOutcome::Key(key))
+}
+
+pub fn generate_api_secret(len: usize) -> String {
+    generate_secret(len)
 }
 
 fn generate_secret(len: usize) -> String {
@@ -244,31 +375,100 @@ pub fn now_rfc3339() -> String {
     OffsetDateTime::now_utc().format(&Rfc3339).expect("rfc3339")
 }
 
-/// Readers load this. Writers clone, apply, then store.
+/// Readers load the Raft mirror. Writers propose to Group 0.
 #[derive(Clone)]
 pub struct MetaStore {
     snap: Arc<ArcSwap<Meta>>,
-    write: Arc<Mutex<()>>,
+    raft: crate::raft::MetaRaft,
+    raft_proposals: Arc<std::sync::atomic::AtomicU64>,
+    raft_log_syncs: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl MetaStore {
-    pub fn new(hash_length: usize) -> Self {
+    pub fn from_parts(
+        snap: Arc<ArcSwap<Meta>>,
+        raft: crate::raft::MetaRaft,
+        raft_proposals: Arc<std::sync::atomic::AtomicU64>,
+        raft_log_syncs: Arc<std::sync::atomic::AtomicU64>,
+    ) -> Self {
         Self {
-            snap: Arc::new(ArcSwap::from_pointee(Meta::new(hash_length))),
-            write: Arc::new(Mutex::new(())),
+            snap,
+            raft,
+            raft_proposals,
+            raft_log_syncs,
         }
     }
 
-    pub fn apply(&self, cmd: MetaCommand) -> Result<ApplyOutcome, ApplyError> {
-        let _guard = self.write.lock().unwrap_or_else(|err| err.into_inner());
-        let mut meta = (*self.snap.load_full()).clone();
-        let outcome = apply(&mut meta, cmd)?;
-        self.snap.store(Arc::new(meta));
-        Ok(outcome)
+    pub async fn apply(&self, cmd: MetaCommand) -> Result<ApplyOutcome, ApplyError> {
+        self.raft_proposals
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let response = self
+            .raft
+            .client_write(cmd)
+            .await
+            .map_err(|_| ApplyError::InvalidTenant)?
+            .data
+            .clone();
+        match response {
+            MetaResponse::Applied(outcome) => Ok(outcome),
+            MetaResponse::Rejected(err) => Err(err),
+        }
     }
 
     pub fn load(&self) -> Arc<Meta> {
         self.snap.load_full()
+    }
+
+    pub fn metrics(&self) -> (u64, u64) {
+        (
+            self.raft_log_syncs
+                .load(std::sync::atomic::Ordering::Relaxed),
+            self.raft_proposals
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use std::io::Cursor;
+
+    use super::*;
+
+    #[test]
+    fn snapshot_matches_straight_apply() {
+        let mut direct = Meta::new(11);
+        let cmds = [
+            MetaCommand::CreateTenant { id: ProjectId(9) },
+            MetaCommand::SetLimits {
+                id: ProjectId(9),
+                inbound_per_second: 3,
+                outbound_per_second: 4,
+            },
+        ];
+        for cmd in cmds.clone() {
+            apply(&mut direct, cmd).unwrap();
+        }
+        let snap_bytes = bincode::serialize(&direct).unwrap();
+        let restored: Meta = bincode::deserialize(&snap_bytes).unwrap();
+        let mut replay = Meta::new(11);
+        for cmd in cmds {
+            apply(&mut replay, cmd).unwrap();
+        }
+        assert_eq!(direct.tenants.len(), restored.tenants.len());
+        assert_eq!(
+            restored
+                .limits
+                .get(&ProjectId(9))
+                .unwrap()
+                .inbound_per_second,
+            3
+        );
+        assert_eq!(
+            replay.limits.get(&ProjectId(9)).unwrap().inbound_per_second,
+            3
+        );
+        let _ = Cursor::new(snap_bytes);
     }
 }
 
@@ -318,6 +518,7 @@ mod tests {
             MetaCommand::CreateKey {
                 tenant: ProjectId(7),
                 name: " probe ".to_string(),
+                secret: generate_secret(64),
                 permission: wildcard_permission(),
                 status: KeyStatus::Active,
                 expires_at: None,
@@ -339,6 +540,7 @@ mod tests {
             MetaCommand::CreateKey {
                 tenant: ProjectId(7),
                 name: "   ".to_string(),
+                secret: generate_secret(64),
                 permission: wildcard_permission(),
                 status: KeyStatus::Active,
                 expires_at: None,

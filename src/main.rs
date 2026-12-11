@@ -21,7 +21,8 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = Config::from_env();
-    let state = api::AppState::new(cfg);
+    let meta = raft::node::start_meta_group(&cfg.data_dir, cfg.fsync, cfg.hash_length).await?;
+    let state = api::AppState::new(cfg, meta);
     let control = tokio::net::TcpListener::bind(addr(state.cfg.port_control)).await?;
     let rest = tokio::net::TcpListener::bind(addr(state.cfg.port_rest)).await?;
     let websocket = tokio::net::TcpListener::bind(addr(state.cfg.port_websocket)).await?;
