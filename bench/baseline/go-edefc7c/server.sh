@@ -33,6 +33,9 @@ start() {
     fi
   done
   mkdir -p "$run/srv"
+  if [ "${ENGINE:-go}" = rust ] && [ "${WIPE_RAFT_DATA:-}" = 1 ]; then
+    rm -rf "$run/srv/data"
+  fi
   (
     cd "$run/srv"
     # shellcheck disable=SC2046

@@ -10,7 +10,7 @@ const ACTION_ALL: &str = "*";
 const CHANNEL_STATS: &str = "_stats";
 const CHANNEL_LOGS: &str = "_logs";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Permission {
     resources: BTreeMap<String, Vec<String>>,
 }

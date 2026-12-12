@@ -26,8 +26,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(cfg: Config) -> Self {
-        let meta = MetaStore::new(cfg.hash_length);
+    pub fn new(cfg: Config, meta: MetaStore) -> Self {
         let instance_id = UlidGenerator::new().generate();
         let telemetry = Arc::new(Telemetry::new());
         Self {

@@ -1,5 +1,14 @@
 //! Process environment for the standalone server.
 
+use std::path::PathBuf;
+
+/// How the fjall Raft log flushes to disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FsyncMode {
+    Full,
+    Plain,
+}
+
 /// Listener ports and the control-plane token.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -8,6 +17,8 @@ pub struct Config {
     pub port_websocket: u16,
     pub control_token: String,
     pub hash_length: usize,
+    pub data_dir: PathBuf,
+    pub fsync: FsyncMode,
 }
 
 impl Config {
@@ -24,6 +35,17 @@ impl Config {
                 .and_then(|s| s.parse().ok())
                 .filter(|n| *n > 0)
                 .unwrap_or(11),
+            data_dir: std::env::var("DATA_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| PathBuf::from("data")),
+            fsync: match std::env::var("FSYNC")
+                .unwrap_or_else(|_| "full".into())
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "plain" => FsyncMode::Plain,
+                _ => FsyncMode::Full,
+            },
         }
     }
 }
