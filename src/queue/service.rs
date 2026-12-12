@@ -51,17 +51,28 @@ impl QueueService {
         })
     }
 
+    /// Runs on its own thread so 10ms ticks do not share the WebSocket
+    /// `current_thread` runtime (see P3 `raft-g0` / contract TestSlowConsumer).
     pub fn spawn_wheel(self: &Arc<Self>) {
         let svc = Arc::clone(self);
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_millis(10));
-            loop {
-                interval.tick().await;
-                if let Err(err) = svc.tick_wheel().await {
-                    eprintln!("queue wheel tick: {err:?}");
-                }
-            }
-        });
+        std::thread::Builder::new()
+            .name("queue-wheel".into())
+            .spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("queue-wheel runtime");
+                rt.block_on(async move {
+                    let mut interval = tokio::time::interval(Duration::from_millis(10));
+                    loop {
+                        interval.tick().await;
+                        if let Err(err) = svc.tick_wheel().await {
+                            eprintln!("queue wheel tick: {err:?}");
+                        }
+                    }
+                });
+            })
+            .expect("spawn queue-wheel thread");
     }
 
     async fn tick_wheel(&self) -> Result<(), ApplyError> {

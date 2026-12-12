@@ -12,7 +12,8 @@ use std::net::SocketAddr;
 
 use config::Config;
 
-// One thread so a publish cannot outrun subscriber writes and trip the byte cap on a live reader.
+// One runtime for API I/O; Raft groups and the queue timing wheel use their own threads
+// (see .cursor/rules/rust-engine-runtime.mdc — contract TestSlowConsumer on CI).
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     if let Err(err) = run().await {
