@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use axum::body::Bytes;
+use axum::extract::Query;
 use axum::extract::{Extension, Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -13,14 +15,22 @@ use serde_json::{json, Value};
 use super::{health, AppState};
 use crate::auth::{self, Permission};
 use crate::id::{self, ProjectId};
-use crate::raft::queue_sm::{ApplyError, Job, JobStatus, QueueConfig};
+use crate::raft::queue_sm::{ApplyError, Job, JobStatus, QueueConfig, QueueLifecycle};
 
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/queue/{queue_name}", put(upsert_queue).get(get_queue))
-        .route("/queue/{queue_name}/jobs", post(enqueue_job))
+        .route("/queue/{queue_name}/jobs", post(enqueue_job).get(list_jobs))
+        .route(
+            "/queue/{queue_name}/jobs/{job_id}",
+            get(get_job).delete(cancel_job),
+        )
+        .route("/queue/{queue_name}/jobs/{job_id}/retry", post(retry_job))
         .route("/queue/{queue_name}/pull", post(pull_jobs))
         .route("/queue/{queue_name}/jobs/{job_id}/ack", post(ack_job))
+        .route("/queue/{queue_name}/jobs/{job_id}/nack", post(nack_job))
+        .route("/workers/register", post(register_worker))
+        .route("/workers/heartbeat", post(heartbeat_worker))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_api_key,
@@ -90,16 +100,35 @@ fn forbidden() -> Response {
         .into_response()
 }
 
+#[derive(Deserialize, Default)]
+struct UpsertQueueBody {
+    #[serde(default)]
+    max_attempts: Option<i32>,
+}
+
 async fn upsert_queue(
     State(app): State<AppState>,
     Extension(authed): Extension<Authed>,
     Path(queue_name): Path<String>,
+    body: Bytes,
 ) -> Response {
     let resource = format!("queue:{queue_name}");
     if !authed.permission.allows_enqueue(&resource) {
         return forbidden();
     }
-    match app.queues.ensure_queue(authed.project, &queue_name).await {
+    let max_attempts = if body.is_empty() || body.as_ref() == b"null" {
+        None
+    } else {
+        match serde_json::from_slice::<UpsertQueueBody>(&body) {
+            Ok(b) => b.max_attempts,
+            Err(_) => return bad_request("Invalid request body"),
+        }
+    };
+    match app
+        .queues
+        .upsert_queue(authed.project, &queue_name, max_attempts)
+        .await
+    {
         Ok(cfg) => Json(queue_json(&queue_name, &cfg)).into_response(),
         Err(_) => internal(),
     }
@@ -230,6 +259,238 @@ async fn ack_job(
     }
 }
 
+#[derive(Deserialize)]
+struct NackBody {
+    worker_id: String,
+    #[serde(default)]
+    reason: String,
+    #[serde(default)]
+    retry_delay: String,
+}
+
+async fn nack_job(
+    State(app): State<AppState>,
+    Extension(authed): Extension<Authed>,
+    Path((queue_name, job_id)): Path<(String, String)>,
+    Json(body): Json<NackBody>,
+) -> Response {
+    let resource = format!("queue:{queue_name}");
+    if !authed.permission.allows_dequeue(&resource) {
+        return forbidden();
+    }
+    if body.worker_id.is_empty() {
+        return bad_request("Invalid request body");
+    }
+    let job_id = id::Ulid::from_encoded(job_id);
+    let retry_delay_ms = parse_duration(&body.retry_delay).map(|d| d.as_millis() as u64);
+    match app
+        .queues
+        .nack(
+            authed.project,
+            &queue_name,
+            job_id,
+            &body.worker_id,
+            &body.reason,
+            retry_delay_ms,
+        )
+        .await
+    {
+        Ok(()) => Json(json!({"status": "nacked"})).into_response(),
+        Err(ApplyError::JobNotFound) => not_found("job not found"),
+        Err(ApplyError::InvalidTransition) => conflict("invalid job transition"),
+        Err(ApplyError::WorkerMismatch) => forbidden_job("worker mismatch"),
+        Err(ApplyError::LeaseMismatch) => conflict("invalid job transition"),
+        Err(_) => bad_request("invalid nack"),
+    }
+}
+
+async fn cancel_job(
+    State(app): State<AppState>,
+    Extension(authed): Extension<Authed>,
+    Path((queue_name, job_id)): Path<(String, String)>,
+) -> Response {
+    let resource = format!("queue:{queue_name}");
+    if !authed.permission.allows_enqueue(&resource) {
+        return forbidden();
+    }
+    let job_id = id::Ulid::from_encoded(job_id);
+    match app.queues.cancel(authed.project, &queue_name, job_id).await {
+        Ok(job) => Json(job_dto(&job)).into_response(),
+        Err(ApplyError::JobNotFound) => not_found("Job not found"),
+        Err(ApplyError::InvalidTransition) => bad_request("invalid transition"),
+        Err(_) => internal(),
+    }
+}
+
+async fn retry_job(
+    State(app): State<AppState>,
+    Extension(authed): Extension<Authed>,
+    Path((queue_name, job_id)): Path<(String, String)>,
+) -> Response {
+    let resource = format!("queue:{queue_name}");
+    if !authed.permission.allows_enqueue(&resource) {
+        return forbidden();
+    }
+    let job_id = id::Ulid::from_encoded(job_id);
+    match app
+        .queues
+        .retry_job(authed.project, &queue_name, job_id)
+        .await
+    {
+        Ok(job) => Json(job_dto(&job)).into_response(),
+        Err(ApplyError::JobNotFound) => not_found("Job not found"),
+        Err(ApplyError::InvalidTransition) => bad_request("invalid transition"),
+        Err(_) => internal(),
+    }
+}
+
+async fn get_job(
+    State(app): State<AppState>,
+    Extension(authed): Extension<Authed>,
+    Path((queue_name, job_id)): Path<(String, String)>,
+) -> Response {
+    let resource = format!("queue:{queue_name}");
+    if !authed.permission.allows_enqueue(&resource) {
+        return forbidden();
+    }
+    let job_id = id::Ulid::from_encoded(job_id);
+    match app
+        .queues
+        .get_job(authed.project, &queue_name, job_id)
+        .await
+    {
+        Ok(job) => Json(job_dto(&job)).into_response(),
+        Err(ApplyError::JobNotFound) => not_found("Job not found"),
+        Err(_) => internal(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct ListJobsQuery {
+    #[serde(default)]
+    status: String,
+}
+
+async fn list_jobs(
+    State(app): State<AppState>,
+    Extension(authed): Extension<Authed>,
+    Path(queue_name): Path<String>,
+    Query(q): Query<ListJobsQuery>,
+) -> Response {
+    let resource = format!("queue:{queue_name}");
+    if !authed.permission.allows_enqueue(&resource) {
+        return forbidden();
+    }
+    let status = if q.status.is_empty() {
+        None
+    } else {
+        Some(parse_status(&q.status))
+    };
+    match app
+        .queues
+        .list_jobs(authed.project, &queue_name, status, 100, 0)
+        .await
+    {
+        Ok(jobs) => Json(json!({
+            "jobs": jobs.iter().map(job_dto).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(_) => internal(),
+    }
+}
+
+#[derive(Deserialize)]
+struct RegisterWorkerBody {
+    name: String,
+    #[serde(default)]
+    queues: Vec<String>,
+}
+
+async fn register_worker(
+    State(app): State<AppState>,
+    Extension(_authed): Extension<Authed>,
+    Json(body): Json<RegisterWorkerBody>,
+) -> Response {
+    if body.name.is_empty() {
+        return bad_request("Invalid request body");
+    }
+    match app
+        .queues
+        .register_worker(_authed.project, &body.name, body.queues)
+        .await
+    {
+        Ok(w) => (
+            StatusCode::CREATED,
+            Json(json!({
+                "id": w.id.as_str(),
+                "project_id": id::project_public_id(w.project, app.cfg.hash_length).as_str(),
+                "name": w.name,
+                "queues": w.queues,
+                "last_seen_at": ms_to_rfc3339(w.last_seen_ms),
+                "stale": false,
+                "created_at": w.created_at,
+                "updated_at": w.updated_at,
+            })),
+        )
+            .into_response(),
+        Err(_) => internal(),
+    }
+}
+
+#[derive(Deserialize)]
+struct HeartbeatBody {
+    worker_id: String,
+}
+
+async fn heartbeat_worker(
+    State(app): State<AppState>,
+    Extension(authed): Extension<Authed>,
+    Json(body): Json<HeartbeatBody>,
+) -> Response {
+    if body.worker_id.is_empty() {
+        return bad_request("Invalid request body");
+    }
+    let wid = id::Ulid::from_encoded(body.worker_id);
+    match app.queues.heartbeat_worker(authed.project, wid).await {
+        Ok(w) => Json(json!({
+            "id": w.id.as_str(),
+            "project_id": id::project_public_id(w.project, app.cfg.hash_length).as_str(),
+            "name": w.name,
+            "queues": w.queues,
+            "last_seen_at": ms_to_rfc3339(w.last_seen_ms),
+            "stale": false,
+            "created_at": w.created_at,
+            "updated_at": w.updated_at,
+        }))
+        .into_response(),
+        Err(ApplyError::JobNotFound) => not_found("Worker not found"),
+        Err(_) => internal(),
+    }
+}
+
+fn parse_status(raw: &str) -> JobStatus {
+    match raw {
+        "scheduled" => JobStatus::Scheduled,
+        "running" => JobStatus::Running,
+        "completed" => JobStatus::Completed,
+        "failed" => JobStatus::Failed,
+        "cancelled" => JobStatus::Cancelled,
+        "dlq" => JobStatus::Dlq,
+        _ => JobStatus::Pending,
+    }
+}
+
+fn ms_to_rfc3339(ms: u64) -> String {
+    use time::format_description::well_known::Rfc3339;
+    use time::OffsetDateTime;
+    let secs = (ms / 1000) as i64;
+    let nanos = ((ms % 1000) * 1_000_000) as i32;
+    let dt = OffsetDateTime::from_unix_timestamp(secs).unwrap_or(OffsetDateTime::UNIX_EPOCH)
+        + time::Duration::nanoseconds(i64::from(nanos));
+    dt.format(&Rfc3339)
+        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".into())
+}
+
 fn job_dto(job: &Job) -> Value {
     json!({
         "id": job.id.as_str(),
@@ -244,6 +505,7 @@ fn job_dto(job: &Job) -> Value {
         "completed_at": job.completed_at,
         "terminal_at": job.terminal_at,
         "worker_id": job.worker_id,
+        "error_message": job.error_message,
         "created_at": job.created_at,
         "updated_at": job.updated_at,
     })
@@ -252,7 +514,7 @@ fn job_dto(job: &Job) -> Value {
 fn queue_json(name: &str, cfg: &QueueConfig) -> Value {
     json!({
         "name": name,
-        "status": "active",
+        "status": queue_status_str(&cfg.status),
         "execution_profile": "external",
         "visibility_timeout": format!("{}s", cfg.visibility_ms / 1000),
         "max_attempts": cfg.max_attempts,
@@ -262,6 +524,13 @@ fn queue_json(name: &str, cfg: &QueueConfig) -> Value {
         "created_at": cfg.created_at,
         "updated_at": cfg.updated_at,
     })
+}
+
+fn queue_status_str(status: &QueueLifecycle) -> &'static str {
+    match status {
+        QueueLifecycle::Active => "active",
+        QueueLifecycle::Deleting => "deleting",
+    }
 }
 
 fn status_str(status: JobStatus) -> &'static str {

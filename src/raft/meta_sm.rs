@@ -106,6 +106,9 @@ pub enum MetaCommand {
         tenant: ProjectId,
         internal_id: i64,
     },
+    MarkTenantDeleting {
+        id: ProjectId,
+    },
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -230,7 +233,16 @@ pub fn apply(meta: &mut Meta, cmd: MetaCommand) -> Result<ApplyOutcome, ApplyErr
             tenant,
             internal_id,
         } => delete_key(meta, tenant, internal_id),
+        MetaCommand::MarkTenantDeleting { id } => mark_tenant_deleting(meta, id),
     }
+}
+
+fn mark_tenant_deleting(meta: &mut Meta, id: ProjectId) -> Result<ApplyOutcome, ApplyError> {
+    let Some(tenant) = meta.tenants.get_mut(&id) else {
+        return Err(ApplyError::UnknownTenant);
+    };
+    tenant.status = "deleting".to_string();
+    Ok(ApplyOutcome::Tenant(tenant.clone()))
 }
 
 fn create_tenant(meta: &mut Meta, id: ProjectId) -> Result<ApplyOutcome, ApplyError> {
