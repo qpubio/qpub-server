@@ -29,6 +29,10 @@ pub fn router(state: AppState) -> Router {
             put(update_key).delete(delete_key),
         )
         .route("/tenants/{id}/stats", get(get_stats))
+        .route(
+            "/tenants/{id}/queues/{queue_name}/jobs/counts",
+            get(get_job_counts),
+        )
         .route("/metrics", get(get_metrics))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -502,10 +506,35 @@ async fn delete_key(
     }
 }
 
+async fn get_job_counts(
+    State(app): State<AppState>,
+    Path((id, queue_name)): Path<(String, String)>,
+) -> Response {
+    let Some(tenant) = resolve_existing(&app.meta, &id) else {
+        return missing_or_invalid(&app.meta, &id);
+    };
+    match app.queues.job_counts(tenant.id, &queue_name).await {
+        Ok(counts) => Json(json!({
+            "pending": counts.pending,
+            "scheduled": counts.scheduled,
+            "running": counts.running,
+            "completed": counts.completed,
+            "failed": counts.failed,
+            "cancelled": counts.cancelled,
+            "dlq": counts.dlq,
+        }))
+        .into_response(),
+        Err(_) => internal(),
+    }
+}
+
 async fn get_metrics(State(app): State<AppState>) -> Response {
     let snap = app.meta.load();
     let tenant_count = snap.list_tenants().len() as i64;
-    let (syncs, proposals) = app.meta.metrics();
+    let (syncs_g0, proposals_g0) = app.meta.metrics();
+    let (syncs_g1, proposals_g1) = app.queues.store_metrics();
+    let syncs = syncs_g0 + syncs_g1;
+    let proposals = proposals_g0 + proposals_g1;
     let mut stats: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     stats.insert("conn".into(), 0);
     stats.insert("chan".into(), 0);

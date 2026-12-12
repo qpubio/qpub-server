@@ -24,7 +24,7 @@ pub struct ProjectId(pub i64);
 pub struct PublicId(String);
 
 /// 22-character unpadded URL-safe base64 of a 16-byte ULID.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Ulid(String);
 
@@ -59,6 +59,10 @@ impl PublicId {
 impl Ulid {
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub fn from_encoded(value: String) -> Self {
+        Ulid(value)
     }
 
     pub fn from_bytes(bytes: &[u8; 16]) -> Self {

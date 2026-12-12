@@ -41,6 +41,14 @@ impl Permission {
         self.can(resource, "publish")
     }
 
+    pub fn allows_enqueue(&self, resource: &str) -> bool {
+        self.can(resource, "enqueue") || self.can(resource, "publish")
+    }
+
+    pub fn allows_dequeue(&self, resource: &str) -> bool {
+        self.can(resource, "dequeue") || self.can(resource, "subscribe")
+    }
+
     pub fn can(&self, resource: &str, action: &str) -> bool {
         if let Some(actions) = self.resources.get("*") {
             if contains_action(actions, ACTION_ALL) || contains_action(actions, action) {
