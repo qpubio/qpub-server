@@ -375,11 +375,17 @@ pub fn now_rfc3339() -> String {
     OffsetDateTime::now_utc().format(&Rfc3339).expect("rfc3339")
 }
 
+/// Proposal queued for the dedicated Group 0 runtime thread.
+pub(crate) struct RaftWrite {
+    pub cmd: MetaCommand,
+    pub reply: tokio::sync::oneshot::Sender<Result<ApplyOutcome, ApplyError>>,
+}
+
 /// Readers load the Raft mirror. Writers propose to Group 0.
 #[derive(Clone)]
 pub struct MetaStore {
     snap: Arc<ArcSwap<Meta>>,
-    raft: crate::raft::MetaRaft,
+    raft_tx: tokio::sync::mpsc::Sender<RaftWrite>,
     raft_proposals: Arc<std::sync::atomic::AtomicU64>,
     raft_log_syncs: Arc<std::sync::atomic::AtomicU64>,
 }
@@ -387,13 +393,13 @@ pub struct MetaStore {
 impl MetaStore {
     pub fn from_parts(
         snap: Arc<ArcSwap<Meta>>,
-        raft: crate::raft::MetaRaft,
+        raft_tx: tokio::sync::mpsc::Sender<RaftWrite>,
         raft_proposals: Arc<std::sync::atomic::AtomicU64>,
         raft_log_syncs: Arc<std::sync::atomic::AtomicU64>,
     ) -> Self {
         Self {
             snap,
-            raft,
+            raft_tx,
             raft_proposals,
             raft_log_syncs,
         }
@@ -402,17 +408,15 @@ impl MetaStore {
     pub async fn apply(&self, cmd: MetaCommand) -> Result<ApplyOutcome, ApplyError> {
         self.raft_proposals
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let response = self
-            .raft
-            .client_write(cmd)
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.raft_tx
+            .send(RaftWrite {
+                cmd,
+                reply: reply_tx,
+            })
             .await
-            .map_err(|_| ApplyError::InvalidTenant)?
-            .data
-            .clone();
-        match response {
-            MetaResponse::Applied(outcome) => Ok(outcome),
-            MetaResponse::Rejected(err) => Err(err),
-        }
+            .map_err(|_| ApplyError::InvalidTenant)?;
+        reply_rx.await.map_err(|_| ApplyError::InvalidTenant)?
     }
 
     pub fn load(&self) -> Arc<Meta> {

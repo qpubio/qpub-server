@@ -1,9 +1,10 @@
-//! Single-node Group 0 Raft (R=1).
+//! Single-node Group 0 Raft (R=1). The raft runtime owns its own thread so
+//! heartbeats do not share the WebSocket current-thread runtime.
 
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
@@ -24,15 +25,20 @@ use openraft::Config;
 use openraft::Membership;
 use openraft::NodeInfo;
 use openraft::Raft;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::config::FsyncMode;
 
 use super::log_store::LogStore;
 use super::meta_machine::MetaStateMachine;
-use super::meta_sm::{Meta, MetaStore};
+use super::meta_sm::{
+    ApplyError, ApplyOutcome, Meta, MetaCommand, MetaResponse, MetaStore, RaftWrite,
+};
+use super::MetaRaft;
 use super::MetaRaftConfig;
 
 const NODE_ID: u64 = 1;
+const RAFT_OP_QUEUE: usize = 64;
 
 pub struct StandaloneNetwork;
 
@@ -92,9 +98,57 @@ pub async fn start_meta_group(
 
     let syncs = Arc::new(AtomicU64::new(0));
     let proposals = Arc::new(AtomicU64::new(0));
-    let log_store = LogStore::<MetaRaftConfig>::open(&path, fsync, Arc::clone(&syncs))?;
-
     let mirror = Arc::new(ArcSwap::from_pointee(Meta::new(hash_length)));
+    let (ready_tx, ready_rx) = oneshot::channel();
+    let raft_path = path;
+    std::thread::Builder::new()
+        .name("raft-g0".into())
+        .spawn(move || {
+            if let Err(err) = run_raft_thread(
+                raft_path,
+                fsync,
+                hash_length,
+                mirror,
+                proposals,
+                syncs,
+                ready_tx,
+            ) {
+                eprintln!("raft group-0 thread exited: {err}");
+            }
+        })?;
+
+    ready_rx
+        .await
+        .map_err(|_| "raft group-0 thread stopped during startup".into())
+}
+
+fn run_raft_thread(
+    path: PathBuf,
+    fsync: FsyncMode,
+    hash_length: usize,
+    mirror: Arc<ArcSwap<Meta>>,
+    proposals: Arc<AtomicU64>,
+    syncs: Arc<AtomicU64>,
+    ready: oneshot::Sender<MetaStore>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(
+        async move { run_raft(path, fsync, hash_length, mirror, proposals, syncs, ready).await },
+    )
+}
+
+async fn run_raft(
+    path: PathBuf,
+    fsync: FsyncMode,
+    hash_length: usize,
+    mirror: Arc<ArcSwap<Meta>>,
+    proposals: Arc<AtomicU64>,
+    syncs: Arc<AtomicU64>,
+    ready: oneshot::Sender<MetaStore>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let log_store = LogStore::<MetaRaftConfig>::open(&path, fsync, Arc::clone(&syncs))?;
     let state_machine = MetaStateMachine::new(hash_length, Arc::clone(&mirror));
 
     let cfg = Arc::new(
@@ -132,5 +186,30 @@ pub async fn start_meta_group(
     raft.wait_for_recovery(Some(std::time::Duration::from_secs(5)))
         .await?;
 
-    Ok(MetaStore::from_parts(mirror, raft, proposals, syncs))
+    let (raft_tx, mut raft_rx) = mpsc::channel(RAFT_OP_QUEUE);
+    let store = MetaStore::from_parts(mirror, raft_tx, proposals, syncs);
+
+    ready
+        .send(store)
+        .map_err(|_| "meta raft ready channel closed")?;
+
+    while let Some(write) = raft_rx.recv().await {
+        let RaftWrite { cmd, reply } = write;
+        let result = client_write(&raft, cmd).await;
+        let _ = reply.send(result);
+    }
+    Ok(())
+}
+
+async fn client_write(raft: &MetaRaft, cmd: MetaCommand) -> Result<ApplyOutcome, ApplyError> {
+    let response = raft
+        .client_write(cmd)
+        .await
+        .map_err(|_| ApplyError::InvalidTenant)?
+        .data
+        .clone();
+    match response {
+        MetaResponse::Applied(outcome) => Ok(outcome),
+        MetaResponse::Rejected(err) => Err(err),
+    }
 }
