@@ -1,0 +1,14 @@
+scenario ws-n100-window16
+run 1
+command qpub-bench ws -subs 100 -mode window -window 16 -warmup 5s -duration 30s
+started 2026-12-14T20:01:57Z
+uptime 23:31  up 1 day, 11:19, 3 users, load averages: 14.27 15.87 14.57
+top CPU consumers before the run:
+258.0 /Applications/V2Box.app/Contents/PlugIns/PacketTunnel.appex/Contents/MacOS/PacketTunnel
+ 99.4 /Applications/Spotify.app/Contents/Frameworks/Spotify Helper (Renderer).app/Contents/MacOS/Spotify Helper (Renderer)
+ 21.6 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 20.8 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Renderer).app/Contents/MacOS/Cursor Helper (Renderer)
+ 14.3 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper.app/Contents/MacOS/Cursor Helper
+  4.5 /Applications/V2Box.app/Contents/MacOS/V2Box
+  4.1 Cursor Helper (Plugin): extension-host (agent-exec) qpub-server [1-56]
+  3.7 /Users/ali/Dev/qpub/qpub-server/bench/baseline/go-edefc7c/.run/rust/bin/qpub-server

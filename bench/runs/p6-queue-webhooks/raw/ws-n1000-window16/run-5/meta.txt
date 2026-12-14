@@ -1,0 +1,14 @@
+scenario ws-n1000-window16
+run 5
+command qpub-bench ws -subs 1000 -mode window -window 16 -warmup 5s -duration 30s
+started 2026-12-14T20:37:04Z
+uptime  0:07  up 1 day, 11:54, 3 users, load averages: 13.31 13.42 14.27
+top CPU consumers before the run:
+430.4 /Applications/V2Box.app/Contents/PlugIns/PacketTunnel.appex/Contents/MacOS/PacketTunnel
+131.1 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Renderer).app/Contents/MacOS/Cursor Helper (Renderer)
+102.2 /Applications/Spotify.app/Contents/Frameworks/Spotify Helper (Renderer).app/Contents/MacOS/Spotify Helper (Renderer)
+ 36.8 /System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mds_stores
+ 22.1 /System/Library/PrivateFrameworks/CloudKitDaemon.framework/Support/cloudd
+ 10.4 /System/Library/PrivateFrameworks/TCC.framework/Support/tccd
+  7.7 /System/Library/PrivateFrameworks/TCC.framework/Support/tccd
+  7.7 /Applications/V2Box.app/Contents/MacOS/V2Box

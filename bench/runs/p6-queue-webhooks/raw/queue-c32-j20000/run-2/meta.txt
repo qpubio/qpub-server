@@ -1,0 +1,14 @@
+scenario queue-c32-j20000
+run 2
+command qpub-bench queue -jobs 20000 -warmup-jobs 1000 -c 32 -batch 1
+started 2026-12-14T20:11:50Z
+uptime 23:41  up 1 day, 11:29, 3 users, load averages: 17.50 16.19 15.45
+top CPU consumers before the run:
+353.2 /Applications/Spotify.app/Contents/Frameworks/Spotify Helper (Renderer).app/Contents/MacOS/Spotify Helper (Renderer)
+208.1 /Applications/V2Box.app/Contents/PlugIns/PacketTunnel.appex/Contents/MacOS/PacketTunnel
+ 23.8 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Renderer).app/Contents/MacOS/Cursor Helper (Renderer)
+ 17.7 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 14.4 /System/Library/PrivateFrameworks/CacheDelete.framework/deleted
+ 10.0 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper.app/Contents/MacOS/Cursor Helper
+  3.1 Cursor Helper (Plugin): extension-host (user) qpub-server [1-1]
+  2.5 /Users/ali/Dev/qpub/qpub-server/bench/baseline/go-edefc7c/.run/rust/bin/qpub-server

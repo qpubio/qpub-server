@@ -1,0 +1,14 @@
+scenario queue-c32-j20000
+run 5
+command qpub-bench queue -jobs 20000 -warmup-jobs 1000 -c 32 -batch 1
+started 2026-12-14T20:37:43Z
+uptime  0:07  up 1 day, 11:55, 3 users, load averages: 15.45 13.96 14.43
+top CPU consumers before the run:
+252.9 /Applications/V2Box.app/Contents/PlugIns/PacketTunnel.appex/Contents/MacOS/PacketTunnel
+102.7 /Applications/Spotify.app/Contents/Frameworks/Spotify Helper (Renderer).app/Contents/MacOS/Spotify Helper (Renderer)
+ 12.4 /System/Library/CoreServices/backupd.bundle/Contents/Resources/backupd
+  8.9 /usr/libexec/mobileassetd
+  5.1 /Applications/V2Box.app/Contents/MacOS/V2Box
+  2.9 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/Support/fseventsd
+  2.8 /Users/ali/Dev/qpub/qpub-server/bench/baseline/go-edefc7c/.run/rust/bin/qpub-server
+  2.6 /System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared
