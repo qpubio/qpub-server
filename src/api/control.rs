@@ -4,7 +4,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, put};
+use axum::routing::{get, post, put};
 use axum::Json;
 use axum::{middleware, Router};
 use serde::{Deserialize, Serialize};
@@ -15,13 +15,32 @@ use time::OffsetDateTime;
 use crate::auth::{self, Permission};
 use crate::id::{self, ProjectId};
 use crate::raft::meta_sm::{self, ApplyError, ApplyOutcome, KeyStatus, MetaCommand, MetaStore};
+use crate::raft::queue_sm::{self, ApplyError as QueueError, Job, JobStatus, QueueLifecycle};
 
 use super::{health, AppState};
 
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/tenants", get(list_tenants).post(create_tenant))
-        .route("/tenants/{id}", get(get_tenant))
+        .route("/tenants/{id}", get(get_tenant).delete(delete_tenant))
+        .route("/tenants/{id}/queues", get(list_queues))
+        .route(
+            "/tenants/{id}/queues/{queue_name}",
+            get(get_queue).delete(delete_queue),
+        )
+        .route(
+            "/tenants/{id}/queues/{queue_name}/jobs",
+            get(list_control_jobs),
+        )
+        .route(
+            "/tenants/{id}/queues/{queue_name}/jobs/{job_id}",
+            get(get_control_job).delete(cancel_control_job),
+        )
+        .route(
+            "/tenants/{id}/queues/{queue_name}/jobs/{job_id}/retry",
+            post(retry_control_job),
+        )
+        .route("/tenants/{id}/workers", get(list_workers))
         .route("/tenants/{id}/limits", get(get_limits).put(set_limits))
         .route("/tenants/{id}/keys", get(list_keys).post(create_key))
         .route(
@@ -504,6 +523,301 @@ async fn delete_key(
         Err(ApplyError::UnknownTenant) => not_found("tenant not found"),
         Err(_) => internal(),
     }
+}
+
+async fn delete_tenant(State(app): State<AppState>, Path(id): Path<String>) -> Response {
+    let Some(tenant) = resolve_existing(&app.meta, &id) else {
+        return missing_or_invalid(&app.meta, &id);
+    };
+    match app
+        .meta
+        .apply(MetaCommand::MarkTenantDeleting { id: tenant.id })
+        .await
+    {
+        Ok(ApplyOutcome::Tenant(_)) => (
+            StatusCode::ACCEPTED,
+            Json(json!({
+                "status": "deleting",
+                "tenant_id": tenant.public_id.as_str(),
+            })),
+        )
+            .into_response(),
+        Ok(_) => internal(),
+        Err(ApplyError::UnknownTenant) => not_found("tenant not found"),
+        Err(_) => internal(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct ForceQuery {
+    #[serde(default)]
+    force: String,
+}
+
+async fn delete_queue(
+    State(app): State<AppState>,
+    Path((id, queue_name)): Path<(String, String)>,
+    Query(q): Query<ForceQuery>,
+) -> Response {
+    let Some(tenant) = resolve_existing(&app.meta, &id) else {
+        return missing_or_invalid(&app.meta, &id);
+    };
+    let force = q.force == "true";
+    match app.queues.delete_queue(tenant.id, &queue_name, force).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (
+            StatusCode::ACCEPTED,
+            Json(json!({"status": "deleting", "queue_name": queue_name})),
+        )
+            .into_response(),
+        Err(QueueError::QueueNotFound) => not_found("queue not found"),
+        Err(QueueError::ActiveJobs) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "queue has active jobs; use force=true to delete"})),
+        )
+            .into_response(),
+        Err(_) => internal(),
+    }
+}
+
+async fn list_queues(State(app): State<AppState>, Path(id): Path<String>) -> Response {
+    let Some(tenant) = resolve_existing(&app.meta, &id) else {
+        return missing_or_invalid(&app.meta, &id);
+    };
+    match app.queues.list_queues(tenant.id).await {
+        Ok(rows) => {
+            let queues: Vec<Value> = rows
+                .into_iter()
+                .map(|(cfg, counts, name)| {
+                    json!({
+                        "name": name,
+                        "status": queue_lifecycle_str(&cfg.status),
+                        "execution_profile": "external",
+                        "visibility_timeout": format!("{}s", cfg.visibility_ms / 1000),
+                        "max_attempts": cfg.max_attempts,
+                        "retention": "168h0m0s",
+                        "max_payload_bytes": 1_048_576,
+                        "webhook_url": "",
+                        "created_at": cfg.created_at,
+                        "updated_at": cfg.updated_at,
+                        "counts": job_counts_json(&counts),
+                    })
+                })
+                .collect();
+            Json(json!({"queues": queues})).into_response()
+        }
+        Err(_) => internal(),
+    }
+}
+
+async fn get_queue(
+    State(app): State<AppState>,
+    Path((id, queue_name)): Path<(String, String)>,
+) -> Response {
+    let Some(tenant) = resolve_existing(&app.meta, &id) else {
+        return missing_or_invalid(&app.meta, &id);
+    };
+    match app.queues.get_queue_summary(tenant.id, &queue_name).await {
+        Ok((cfg, counts)) => Json(json!({
+            "name": queue_name,
+            "status": queue_lifecycle_str(&cfg.status),
+            "execution_profile": "external",
+            "visibility_timeout": format!("{}s", cfg.visibility_ms / 1000),
+            "max_attempts": cfg.max_attempts,
+            "retention": "168h0m0s",
+            "max_payload_bytes": 1_048_576,
+            "webhook_url": "",
+            "created_at": cfg.created_at,
+            "updated_at": cfg.updated_at,
+            "counts": job_counts_json(&counts),
+        }))
+        .into_response(),
+        Err(QueueError::QueueNotFound) => not_found("queue not found"),
+        Err(_) => internal(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct JobsQuery {
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    limit: usize,
+    #[serde(default)]
+    offset: usize,
+}
+
+async fn list_control_jobs(
+    State(app): State<AppState>,
+    Path((id, queue_name)): Path<(String, String)>,
+    Query(q): Query<JobsQuery>,
+) -> Response {
+    let Some(tenant) = resolve_existing(&app.meta, &id) else {
+        return missing_or_invalid(&app.meta, &id);
+    };
+    let status = if q.status.is_empty() {
+        None
+    } else {
+        Some(parse_job_status(&q.status))
+    };
+    let limit = if q.limit == 0 { 100 } else { q.limit.min(100) };
+    match app
+        .queues
+        .list_jobs(tenant.id, &queue_name, status, limit, q.offset)
+        .await
+    {
+        Ok(jobs) => Json(json!({
+            "jobs": jobs.iter().map(control_job_json).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(_) => internal(),
+    }
+}
+
+async fn get_control_job(
+    State(app): State<AppState>,
+    Path((id, queue_name, job_id)): Path<(String, String, String)>,
+) -> Response {
+    let Some(tenant) = resolve_existing(&app.meta, &id) else {
+        return missing_or_invalid(&app.meta, &id);
+    };
+    let job_id = id::Ulid::from_encoded(job_id);
+    match app.queues.get_job(tenant.id, &queue_name, job_id).await {
+        Ok(job) => Json(control_job_json(&job)).into_response(),
+        Err(QueueError::JobNotFound) => not_found("Job not found"),
+        Err(_) => internal(),
+    }
+}
+
+async fn cancel_control_job(
+    State(app): State<AppState>,
+    Path((id, queue_name, job_id)): Path<(String, String, String)>,
+) -> Response {
+    let Some(tenant) = resolve_existing(&app.meta, &id) else {
+        return missing_or_invalid(&app.meta, &id);
+    };
+    let job_id = id::Ulid::from_encoded(job_id);
+    match app.queues.cancel(tenant.id, &queue_name, job_id).await {
+        Ok(job) => Json(control_job_json(&job)).into_response(),
+        Err(QueueError::JobNotFound) => not_found("Job not found"),
+        Err(QueueError::InvalidTransition) => bad_request("invalid transition"),
+        Err(_) => internal(),
+    }
+}
+
+async fn retry_control_job(
+    State(app): State<AppState>,
+    Path((id, queue_name, job_id)): Path<(String, String, String)>,
+) -> Response {
+    let Some(tenant) = resolve_existing(&app.meta, &id) else {
+        return missing_or_invalid(&app.meta, &id);
+    };
+    let job_id = id::Ulid::from_encoded(job_id);
+    match app.queues.retry_job(tenant.id, &queue_name, job_id).await {
+        Ok(job) => Json(control_job_json(&job)).into_response(),
+        Err(QueueError::JobNotFound) => not_found("Job not found"),
+        Err(QueueError::InvalidTransition) => bad_request("invalid transition"),
+        Err(_) => internal(),
+    }
+}
+
+async fn list_workers(State(app): State<AppState>, Path(id): Path<String>) -> Response {
+    let Some(tenant) = resolve_existing(&app.meta, &id) else {
+        return missing_or_invalid(&app.meta, &id);
+    };
+    match app.queues.list_workers(tenant.id).await {
+        Ok(workers) => {
+            let out: Vec<Value> = workers
+                .into_iter()
+                .map(|w| {
+                    json!({
+                        "id": w.id.as_str(),
+                        "project_id": tenant.public_id.as_str(),
+                        "name": w.name,
+                        "queues": w.queues,
+                        "last_seen_at": ms_to_rfc3339(w.last_seen_ms),
+                        "stale": false,
+                        "created_at": w.created_at,
+                        "updated_at": w.updated_at,
+                    })
+                })
+                .collect();
+            Json(json!({"workers": out})).into_response()
+        }
+        Err(_) => internal(),
+    }
+}
+
+fn job_counts_json(counts: &queue_sm::JobCounts) -> Value {
+    json!({
+        "pending": counts.pending,
+        "scheduled": counts.scheduled,
+        "running": counts.running,
+        "completed": counts.completed,
+        "failed": counts.failed,
+        "cancelled": counts.cancelled,
+        "dlq": counts.dlq,
+    })
+}
+
+fn control_job_json(job: &Job) -> Value {
+    json!({
+        "id": job.id.as_str(),
+        "queue_name": job.queue,
+        "status": job_status_str(job.status),
+        "payload": job.payload,
+        "result": job.result,
+        "attempt": job.attempt,
+        "max_attempts": job.max_attempts,
+        "schedule_at": job.schedule_at,
+        "started_at": job.started_at,
+        "completed_at": job.completed_at,
+        "terminal_at": job.terminal_at,
+        "worker_id": job.worker_id,
+        "error_message": job.error_message,
+        "created_at": job.created_at,
+        "updated_at": job.updated_at,
+    })
+}
+
+fn job_status_str(s: JobStatus) -> &'static str {
+    match s {
+        JobStatus::Pending => "pending",
+        JobStatus::Scheduled => "scheduled",
+        JobStatus::Running => "running",
+        JobStatus::Completed => "completed",
+        JobStatus::Failed => "failed",
+        JobStatus::Cancelled => "cancelled",
+        JobStatus::Dlq => "dlq",
+    }
+}
+
+fn queue_lifecycle_str(s: &QueueLifecycle) -> &'static str {
+    match s {
+        QueueLifecycle::Active => "active",
+        QueueLifecycle::Deleting => "deleting",
+    }
+}
+
+fn parse_job_status(raw: &str) -> JobStatus {
+    match raw {
+        "scheduled" => JobStatus::Scheduled,
+        "running" => JobStatus::Running,
+        "completed" => JobStatus::Completed,
+        "failed" => JobStatus::Failed,
+        "cancelled" => JobStatus::Cancelled,
+        "dlq" => JobStatus::Dlq,
+        _ => JobStatus::Pending,
+    }
+}
+
+fn ms_to_rfc3339(ms: u64) -> String {
+    let secs = (ms / 1000) as i64;
+    let nanos = ((ms % 1000) * 1_000_000) as i32;
+    let dt = OffsetDateTime::from_unix_timestamp(secs).unwrap_or(OffsetDateTime::UNIX_EPOCH)
+        + time::Duration::nanoseconds(i64::from(nanos));
+    dt.format(&Rfc3339)
+        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".into())
 }
 
 async fn get_job_counts(

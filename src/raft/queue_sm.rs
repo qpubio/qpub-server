@@ -42,10 +42,18 @@ pub struct JobCounts {
     pub dlq: i64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueLifecycle {
+    Active,
+    Deleting,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct QueueConfig {
     pub visibility_ms: u64,
     pub max_attempts: i32,
+    pub status: QueueLifecycle,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -56,6 +64,7 @@ impl Default for QueueConfig {
         Self {
             visibility_ms: DEFAULT_VISIBILITY_MS,
             max_attempts: DEFAULT_MAX_ATTEMPTS,
+            status: QueueLifecycle::Active,
             created_at: now.clone(),
             updated_at: now,
         }
@@ -78,6 +87,18 @@ pub struct Job {
     pub terminal_at: Option<String>,
     pub worker_id: String,
     pub lease_token: u64,
+    pub error_message: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WorkerRecord {
+    pub id: Ulid,
+    pub project: ProjectId,
+    pub name: String,
+    pub queues: Vec<String>,
+    pub last_seen_ms: u64,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -125,6 +146,80 @@ pub enum QueueCommand {
         project: ProjectId,
         queue: String,
     },
+    UpsertQueue {
+        project: ProjectId,
+        name: String,
+        max_attempts: Option<i32>,
+    },
+    Nack {
+        project: ProjectId,
+        queue: String,
+        job_id: Ulid,
+        worker_id: String,
+        lease_token: u64,
+        reason: String,
+        retry_delay_ms: Option<u64>,
+        now_ms: u64,
+    },
+    Cancel {
+        project: ProjectId,
+        queue: String,
+        job_id: Ulid,
+        now_ms: u64,
+    },
+    RetryFromControl {
+        project: ProjectId,
+        queue: String,
+        job_id: Ulid,
+        now_ms: u64,
+    },
+    GetJob {
+        project: ProjectId,
+        queue: String,
+        job_id: Ulid,
+    },
+    ListJobs {
+        project: ProjectId,
+        queue: String,
+        status: Option<JobStatus>,
+        limit: usize,
+        offset: usize,
+    },
+    DeleteQueue {
+        project: ProjectId,
+        name: String,
+        force: bool,
+        now_ms: u64,
+    },
+    PurgeTerminalBatch {
+        project: ProjectId,
+        queue: String,
+        limit: usize,
+        now_ms: u64,
+    },
+    RegisterWorker {
+        project: ProjectId,
+        worker_id: Ulid,
+        name: String,
+        queues: Vec<String>,
+        now_ms: u64,
+    },
+    HeartbeatWorker {
+        project: ProjectId,
+        worker_id: Ulid,
+        now_ms: u64,
+    },
+    ListWorkers {
+        project: ProjectId,
+    },
+    ListQueues {
+        project: ProjectId,
+    },
+    GetQueueSummary {
+        project: ProjectId,
+        name: String,
+    },
+    ListDeletingQueues,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -134,6 +229,8 @@ pub enum ApplyError {
     InvalidTransition,
     WorkerMismatch,
     LeaseMismatch,
+    ActiveJobs,
+    QueueDeleting,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -151,6 +248,26 @@ pub enum ApplyOutcome {
     Claimed(Vec<ClaimedJob>),
     Acked,
     Counts(JobCounts),
+    Job(Job),
+    Jobs(Vec<Job>),
+    DeleteQueue {
+        completed: bool,
+    },
+    Nacked,
+    Cancelled(Job),
+    Retried(Job),
+    Workers(Vec<WorkerRecord>),
+    Queues(Vec<(QueueConfig, JobCounts, String)>),
+    QueueSummary {
+        config: QueueConfig,
+        counts: JobCounts,
+        name: String,
+    },
+    Purged {
+        removed: usize,
+        jobs_remaining: usize,
+    },
+    DeletingQueues(Vec<(ProjectId, String)>),
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -166,6 +283,7 @@ pub struct QueueState {
     jobs: HashMap<Ulid, Job>,
     ready: HashMap<QueueKey, BTreeSet<(u64, Ulid)>>,
     counts: HashMap<QueueKey, JobCounts>,
+    workers: HashMap<Ulid, WorkerRecord>,
     next_lease_token: u64,
 }
 
@@ -176,6 +294,7 @@ impl QueueState {
             jobs: HashMap::new(),
             ready: HashMap::new(),
             counts: HashMap::new(),
+            workers: HashMap::new(),
             next_lease_token: 1,
         }
     }
@@ -234,6 +353,7 @@ pub fn apply(
                 terminal_at: None,
                 worker_id: String::new(),
                 lease_token: 0,
+                error_message: String::new(),
                 created_at: now.clone(),
                 updated_at: now,
             };
@@ -380,6 +500,363 @@ pub fn apply(
             ensure_queue(state, &key);
             ApplyOutcome::Counts(state.counts(&key))
         }
+        QueueCommand::UpsertQueue {
+            project,
+            name,
+            max_attempts,
+        } => {
+            let key = QueueKey {
+                project,
+                name: name.clone(),
+            };
+            ensure_queue(state, &key);
+            if let Some(entry) = state.queues.get_mut(&key) {
+                if let Some(max) = max_attempts {
+                    if max > 0 {
+                        entry.max_attempts = max;
+                    }
+                }
+                touch(entry);
+            }
+            let cfg = state.queues.get(&key).cloned().unwrap_or_default();
+            ApplyOutcome::Queue(cfg)
+        }
+        QueueCommand::Nack {
+            project,
+            queue,
+            job_id,
+            worker_id,
+            lease_token,
+            reason,
+            retry_delay_ms,
+            now_ms,
+        } => {
+            let key = QueueKey {
+                project,
+                name: queue.clone(),
+            };
+            assert_queue_active(state, &key)?;
+            {
+                let Some(job) = state.jobs.get(&job_id) else {
+                    return Err(ApplyError::JobNotFound);
+                };
+                if job.project != key.project || job.queue != key.name {
+                    return Err(ApplyError::JobNotFound);
+                }
+                if job.status != JobStatus::Running {
+                    return Err(ApplyError::InvalidTransition);
+                }
+                if job.worker_id != worker_id {
+                    return Err(ApplyError::WorkerMismatch);
+                }
+                if job.lease_token != lease_token {
+                    return Err(ApplyError::LeaseMismatch);
+                }
+            }
+            let attempt = state.jobs.get(&job_id).map(|j| j.attempt).unwrap_or(0);
+            let max = state
+                .queues
+                .get(&key)
+                .map(|q| q.max_attempts)
+                .unwrap_or(DEFAULT_MAX_ATTEMPTS);
+            if attempt < max {
+                let delay = retry_delay_ms
+                    .filter(|d| *d > 0)
+                    .unwrap_or_else(|| default_nack_delay_ms(attempt));
+                let visible = now_ms.saturating_add(delay);
+                transition_job(state, &key, &job_id, JobStatus::Pending);
+                let job = state.jobs.get_mut(&job_id).expect("job");
+                job.worker_id.clear();
+                job.started_at = None;
+                job.lease_token = 0;
+                job.schedule_at = Some(ms_to_rfc3339(visible));
+                job.updated_at = ms_to_rfc3339(now_ms);
+                let snapshot = job.clone();
+                index_job(state, &snapshot, now_ms, &mut fx);
+                fx.wake.push(key);
+            } else {
+                transition_job(state, &key, &job_id, JobStatus::Dlq);
+                let job = state.jobs.get_mut(&job_id).expect("job");
+                job.worker_id.clear();
+                job.lease_token = 0;
+                job.error_message = reason;
+                let now = ms_to_rfc3339(now_ms);
+                job.terminal_at = Some(now.clone());
+                job.updated_at = now;
+            }
+            ApplyOutcome::Nacked
+        }
+        QueueCommand::Cancel {
+            project,
+            queue,
+            job_id,
+            now_ms,
+        } => {
+            let key = QueueKey {
+                project,
+                name: queue.clone(),
+            };
+            let Some(job) = state.jobs.get(&job_id).cloned() else {
+                return Err(ApplyError::JobNotFound);
+            };
+            if job.project != key.project || job.queue != key.name {
+                return Err(ApplyError::JobNotFound);
+            }
+            match job.status {
+                JobStatus::Completed | JobStatus::Cancelled | JobStatus::Dlq => {
+                    return Err(ApplyError::InvalidTransition);
+                }
+                JobStatus::Running => {
+                    transition_job(state, &key, &job_id, JobStatus::Cancelled);
+                }
+                JobStatus::Pending | JobStatus::Scheduled => {
+                    unindex_job(state, &key, &job_id);
+                    transition_job(state, &key, &job_id, JobStatus::Cancelled);
+                }
+                JobStatus::Failed => {
+                    transition_job(state, &key, &job_id, JobStatus::Cancelled);
+                }
+            }
+            let job = state.jobs.get_mut(&job_id).expect("job");
+            job.worker_id.clear();
+            job.lease_token = 0;
+            let now = ms_to_rfc3339(now_ms);
+            job.terminal_at = Some(now.clone());
+            job.updated_at = now;
+            let out = job.clone();
+            ApplyOutcome::Cancelled(out)
+        }
+        QueueCommand::RetryFromControl {
+            project,
+            queue,
+            job_id,
+            now_ms,
+        } => {
+            let key = QueueKey {
+                project,
+                name: queue.clone(),
+            };
+            let Some(job) = state.jobs.get(&job_id) else {
+                return Err(ApplyError::JobNotFound);
+            };
+            if job.project != key.project || job.queue != key.name {
+                return Err(ApplyError::JobNotFound);
+            }
+            if job.status != JobStatus::Failed && job.status != JobStatus::Dlq {
+                return Err(ApplyError::InvalidTransition);
+            }
+            transition_job(state, &key, &job_id, JobStatus::Pending);
+            let job = state.jobs.get_mut(&job_id).expect("job");
+            job.schedule_at = None;
+            job.error_message.clear();
+            job.started_at = None;
+            job.completed_at = None;
+            job.worker_id.clear();
+            job.lease_token = 0;
+            job.terminal_at = None;
+            job.updated_at = ms_to_rfc3339(now_ms);
+            let snapshot = job.clone();
+            index_job(state, &snapshot, now_ms, &mut fx);
+            fx.wake.push(key);
+            ApplyOutcome::Retried(snapshot)
+        }
+        QueueCommand::GetJob {
+            project,
+            queue,
+            job_id,
+        } => {
+            let Some(job) = state.jobs.get(&job_id) else {
+                return Err(ApplyError::JobNotFound);
+            };
+            if job.project != project || job.queue != queue {
+                return Err(ApplyError::JobNotFound);
+            }
+            ApplyOutcome::Job(job.clone())
+        }
+        QueueCommand::ListJobs {
+            project,
+            queue,
+            status,
+            limit,
+            offset,
+        } => {
+            let key = QueueKey {
+                project,
+                name: queue.clone(),
+            };
+            let mut jobs: Vec<Job> = state
+                .jobs
+                .values()
+                .filter(|j| j.project == key.project && j.queue == key.name)
+                .filter(|j| status.is_none() || Some(j.status) == status)
+                .cloned()
+                .collect();
+            jobs.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+            let slice = jobs
+                .into_iter()
+                .skip(offset)
+                .take(limit.clamp(1, 100))
+                .collect();
+            ApplyOutcome::Jobs(slice)
+        }
+        QueueCommand::DeleteQueue {
+            project,
+            name,
+            force,
+            now_ms,
+        } => {
+            let key = QueueKey {
+                project,
+                name: name.clone(),
+            };
+            let Some(q) = state.queues.get(&key).cloned() else {
+                return Err(ApplyError::QueueNotFound);
+            };
+            if q.status == QueueLifecycle::Deleting {
+                ApplyOutcome::DeleteQueue { completed: false }
+            } else {
+                let active = count_active(state, &key);
+                if active > 0 && !force {
+                    return Err(ApplyError::ActiveJobs);
+                }
+                if force && active > 0 {
+                    force_cancel_active(state, &key, now_ms, &mut fx);
+                }
+                if let Some(cfg) = state.queues.get_mut(&key) {
+                    cfg.status = QueueLifecycle::Deleting;
+                    touch(cfg);
+                }
+                let remaining = count_jobs(state, &key);
+                if remaining == 0 {
+                    remove_queue(state, &key);
+                    ApplyOutcome::DeleteQueue { completed: true }
+                } else {
+                    ApplyOutcome::DeleteQueue { completed: false }
+                }
+            }
+        }
+        QueueCommand::PurgeTerminalBatch {
+            project,
+            queue,
+            limit,
+            now_ms: _,
+        } => {
+            let key = QueueKey {
+                project,
+                name: queue.clone(),
+            };
+            let mut removed = 0usize;
+            let terminal = [
+                JobStatus::Completed,
+                JobStatus::Cancelled,
+                JobStatus::Failed,
+                JobStatus::Dlq,
+            ];
+            let ids: Vec<Ulid> = state
+                .jobs
+                .values()
+                .filter(|j| j.project == key.project && j.queue == key.name)
+                .filter(|j| terminal.contains(&j.status))
+                .take(limit)
+                .map(|j| j.id.clone())
+                .collect();
+            for id in ids {
+                if let Some(job) = state.jobs.remove(&id) {
+                    if let Some(counts) = state.counts.get_mut(&key) {
+                        adjust_count(counts, job.status, -1);
+                    }
+                    removed += 1;
+                }
+            }
+            let jobs_remaining = count_jobs(state, &key);
+            if jobs_remaining == 0
+                && state
+                    .queues
+                    .get(&key)
+                    .is_some_and(|q| q.status == QueueLifecycle::Deleting)
+            {
+                remove_queue(state, &key);
+            }
+            ApplyOutcome::Purged {
+                removed,
+                jobs_remaining,
+            }
+        }
+        QueueCommand::RegisterWorker {
+            project,
+            worker_id,
+            name,
+            queues,
+            now_ms,
+        } => {
+            let now = ms_to_rfc3339(now_ms);
+            let rec = WorkerRecord {
+                id: worker_id.clone(),
+                project,
+                name,
+                queues,
+                last_seen_ms: now_ms,
+                created_at: now.clone(),
+                updated_at: now,
+            };
+            state.workers.insert(worker_id, rec.clone());
+            ApplyOutcome::Workers(vec![rec])
+        }
+        QueueCommand::HeartbeatWorker {
+            project,
+            worker_id,
+            now_ms,
+        } => {
+            let Some(w) = state.workers.get_mut(&worker_id) else {
+                return Err(ApplyError::JobNotFound);
+            };
+            if w.project != project {
+                return Err(ApplyError::JobNotFound);
+            }
+            w.last_seen_ms = now_ms;
+            w.updated_at = ms_to_rfc3339(now_ms);
+            ApplyOutcome::Workers(vec![w.clone()])
+        }
+        QueueCommand::ListWorkers { project } => {
+            let workers: Vec<WorkerRecord> = state
+                .workers
+                .values()
+                .filter(|w| w.project == project)
+                .cloned()
+                .collect();
+            ApplyOutcome::Workers(workers)
+        }
+        QueueCommand::ListQueues { project } => {
+            let mut out = Vec::new();
+            for (key, cfg) in &state.queues {
+                if key.project == project {
+                    out.push((cfg.clone(), state.counts(key), key.name.clone()));
+                }
+            }
+            out.sort_by(|a, b| a.2.cmp(&b.2));
+            ApplyOutcome::Queues(out)
+        }
+        QueueCommand::GetQueueSummary { project, name } => {
+            let key = QueueKey { project, name };
+            let Some(cfg) = state.queues.get(&key).cloned() else {
+                return Err(ApplyError::QueueNotFound);
+            };
+            let counts = state.counts(&key);
+            ApplyOutcome::QueueSummary {
+                config: cfg,
+                counts,
+                name: key.name,
+            }
+        }
+        QueueCommand::ListDeletingQueues => {
+            let mut out = Vec::new();
+            for (key, cfg) in &state.queues {
+                if cfg.status == QueueLifecycle::Deleting {
+                    out.push((key.project, key.name.clone()));
+                }
+            }
+            ApplyOutcome::DeletingQueues(out)
+        }
         QueueCommand::PromoteScheduled { job_id, now_ms } => {
             let key = {
                 let Some(job) = state.jobs.get(&job_id) else {
@@ -404,6 +881,90 @@ pub fn apply(
         }
     };
     Ok((outcome, fx))
+}
+
+fn default_nack_delay_ms(attempt: i32) -> u64 {
+    let a = u64::try_from(attempt).unwrap_or(0);
+    a.saturating_mul(a).saturating_mul(60_000)
+}
+
+fn assert_queue_active(state: &QueueState, key: &QueueKey) -> Result<(), ApplyError> {
+    let Some(q) = state.queues.get(key) else {
+        return Err(ApplyError::QueueNotFound);
+    };
+    if q.status == QueueLifecycle::Deleting {
+        return Err(ApplyError::QueueDeleting);
+    }
+    Ok(())
+}
+
+fn count_active(state: &QueueState, key: &QueueKey) -> usize {
+    state
+        .jobs
+        .values()
+        .filter(|j| j.project == key.project && j.queue == key.name)
+        .filter(|j| {
+            matches!(
+                j.status,
+                JobStatus::Pending | JobStatus::Scheduled | JobStatus::Running
+            )
+        })
+        .count()
+}
+
+fn count_jobs(state: &QueueState, key: &QueueKey) -> usize {
+    state
+        .jobs
+        .values()
+        .filter(|j| j.project == key.project && j.queue == key.name)
+        .count()
+}
+
+fn force_cancel_active(
+    state: &mut QueueState,
+    key: &QueueKey,
+    now_ms: u64,
+    _fx: &mut ApplySideEffect,
+) {
+    let ids: Vec<Ulid> = state
+        .jobs
+        .values()
+        .filter(|j| j.project == key.project && j.queue == key.name)
+        .filter(|j| {
+            matches!(
+                j.status,
+                JobStatus::Pending | JobStatus::Scheduled | JobStatus::Running
+            )
+        })
+        .map(|j| j.id.clone())
+        .collect();
+    for job_id in ids {
+        if let Some(job) = state.jobs.get(&job_id) {
+            if matches!(job.status, JobStatus::Pending | JobStatus::Scheduled) {
+                unindex_job(state, key, &job_id);
+            }
+        }
+        transition_job(state, key, &job_id, JobStatus::Cancelled);
+        if let Some(job) = state.jobs.get_mut(&job_id) {
+            job.worker_id.clear();
+            job.lease_token = 0;
+            let now = ms_to_rfc3339(now_ms);
+            job.terminal_at = Some(now.clone());
+            job.updated_at = now;
+        }
+    }
+}
+
+fn remove_queue(state: &mut QueueState, key: &QueueKey) {
+    state.queues.remove(key);
+    state.ready.remove(key);
+    state.counts.remove(key);
+}
+
+fn unindex_job(state: &mut QueueState, key: &QueueKey, job_id: &Ulid) {
+    if let Some(ready) = state.ready.get_mut(key) {
+        ready.retain(|(_, id)| id != job_id);
+    }
 }
 
 fn ensure_queue(state: &mut QueueState, key: &QueueKey) {
@@ -620,7 +1181,7 @@ mod tests {
         let mut now = 1_000u64;
         let mut job_ids = Vec::new();
         for _ in 0..80 {
-            match rng.gen_range(0..4) {
+            match rng.random_range(0..4) {
                 0 => {
                     let id = gen.generate();
                     job_ids.push(id.clone());
@@ -643,7 +1204,7 @@ mod tests {
                     });
                 }
                 2 if !job_ids.is_empty() => {
-                    let idx = rng.gen_range(0..job_ids.len());
+                    let idx = rng.random_range(0..job_ids.len());
                     cmds.push(QueueCommand::LeaseExpired {
                         job_id: job_ids[idx].clone(),
                         lease_token: 1,
@@ -652,7 +1213,7 @@ mod tests {
                 }
                 _ => {}
             }
-            now += rng.gen_range(1..50);
+            now += rng.random_range(1..50);
         }
         let a = replay(&cmds);
         let b = replay(&cmds);
@@ -662,6 +1223,65 @@ mod tests {
             assert_eq!(ja.status, jb.status);
             assert_eq!(ja.attempt, jb.attempt);
         }
+    }
+
+    #[test]
+    fn nack_to_dlq_after_max_attempts() {
+        let mut state = QueueState::new();
+        let project = ProjectId(7);
+        let queue = "dlq".to_string();
+        apply(
+            &mut state,
+            QueueCommand::UpsertQueue {
+                project,
+                name: queue.clone(),
+                max_attempts: Some(1),
+            },
+        )
+        .unwrap();
+        let job_id = UlidGenerator::new().generate();
+        apply(
+            &mut state,
+            QueueCommand::Enqueue {
+                project,
+                queue: queue.clone(),
+                job_id: job_id.clone(),
+                payload: serde_json::json!({}),
+                schedule_at_ms: None,
+                now_ms: 1,
+            },
+        )
+        .unwrap();
+        let (ApplyOutcome::Claimed(claimed), _) = apply(
+            &mut state,
+            QueueCommand::Claim {
+                project,
+                queue: queue.clone(),
+                worker_id: "w".into(),
+                batch: 1,
+                now_ms: 2,
+            },
+        )
+        .unwrap() else {
+            panic!("claimed");
+        };
+        let token = claimed[0].lease_token;
+        apply(
+            &mut state,
+            QueueCommand::Nack {
+                project,
+                queue,
+                job_id,
+                worker_id: "w".into(),
+                lease_token: token,
+                reason: "fail".into(),
+                retry_delay_ms: Some(1),
+                now_ms: 3,
+            },
+        )
+        .unwrap();
+        let job = state.jobs.values().next().expect("job");
+        assert_eq!(job.status, JobStatus::Dlq);
     }
 
     #[test]

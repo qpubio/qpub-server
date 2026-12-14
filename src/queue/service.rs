@@ -69,6 +69,7 @@ impl QueueService {
                         if let Err(err) = svc.tick_wheel().await {
                             eprintln!("queue wheel tick: {err:?}");
                         }
+                        super::maintenance::run_maintenance_tick(&svc).await;
                     }
                 });
             })
@@ -317,9 +318,274 @@ impl QueueService {
     pub fn store_metrics(&self) -> (u64, u64) {
         self.store.metrics()
     }
+
+    pub fn store(&self) -> &QueueStore {
+        &self.store
+    }
+
+    pub async fn upsert_queue(
+        &self,
+        project: ProjectId,
+        name: &str,
+        max_attempts: Option<i32>,
+    ) -> Result<QueueConfig, ApplyError> {
+        let (outcome, fx) = self
+            .store
+            .apply(QueueCommand::UpsertQueue {
+                project,
+                name: name.to_string(),
+                max_attempts,
+            })
+            .await?;
+        self.after_apply(&fx).await;
+        match outcome {
+            ApplyOutcome::Queue(cfg) => Ok(cfg),
+            _ => Err(ApplyError::InvalidTransition),
+        }
+    }
+
+    pub async fn nack(
+        &self,
+        project: ProjectId,
+        queue: &str,
+        job_id: Ulid,
+        worker_id: &str,
+        reason: &str,
+        retry_delay_ms: Option<u64>,
+    ) -> Result<(), ApplyError> {
+        let token = {
+            let map = self.leases.lock().await;
+            map.get(&LeaseKey {
+                job: job_id.clone(),
+                worker: worker_id.to_string(),
+            })
+            .copied()
+            .ok_or(ApplyError::LeaseMismatch)?
+        };
+        let (outcome, fx) = self
+            .store
+            .apply(QueueCommand::Nack {
+                project,
+                queue: queue.to_string(),
+                job_id: job_id.clone(),
+                worker_id: worker_id.to_string(),
+                lease_token: token,
+                reason: reason.to_string(),
+                retry_delay_ms,
+                now_ms: now_ms(),
+            })
+            .await?;
+        self.leases.lock().await.remove(&LeaseKey {
+            job: job_id,
+            worker: worker_id.to_string(),
+        });
+        self.after_apply(&fx).await;
+        match outcome {
+            ApplyOutcome::Nacked => Ok(()),
+            _ => Err(ApplyError::InvalidTransition),
+        }
+    }
+
+    pub async fn cancel(
+        &self,
+        project: ProjectId,
+        queue: &str,
+        job_id: Ulid,
+    ) -> Result<Job, ApplyError> {
+        let (outcome, fx) = self
+            .store
+            .apply(QueueCommand::Cancel {
+                project,
+                queue: queue.to_string(),
+                job_id,
+                now_ms: now_ms(),
+            })
+            .await?;
+        self.after_apply(&fx).await;
+        match outcome {
+            ApplyOutcome::Cancelled(job) => Ok(job),
+            _ => Err(ApplyError::InvalidTransition),
+        }
+    }
+
+    pub async fn retry_job(
+        &self,
+        project: ProjectId,
+        queue: &str,
+        job_id: Ulid,
+    ) -> Result<Job, ApplyError> {
+        let (outcome, fx) = self
+            .store
+            .apply(QueueCommand::RetryFromControl {
+                project,
+                queue: queue.to_string(),
+                job_id,
+                now_ms: now_ms(),
+            })
+            .await?;
+        self.after_apply(&fx).await;
+        match outcome {
+            ApplyOutcome::Retried(job) => Ok(job),
+            _ => Err(ApplyError::InvalidTransition),
+        }
+    }
+
+    pub async fn get_job(
+        &self,
+        project: ProjectId,
+        queue: &str,
+        job_id: Ulid,
+    ) -> Result<Job, ApplyError> {
+        let (outcome, _) = self
+            .store
+            .apply(QueueCommand::GetJob {
+                project,
+                queue: queue.to_string(),
+                job_id,
+            })
+            .await?;
+        match outcome {
+            ApplyOutcome::Job(job) => Ok(job),
+            _ => Err(ApplyError::InvalidTransition),
+        }
+    }
+
+    pub async fn list_jobs(
+        &self,
+        project: ProjectId,
+        queue: &str,
+        status: Option<queue_sm::JobStatus>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Job>, ApplyError> {
+        let (outcome, _) = self
+            .store
+            .apply(QueueCommand::ListJobs {
+                project,
+                queue: queue.to_string(),
+                status,
+                limit,
+                offset,
+            })
+            .await?;
+        match outcome {
+            ApplyOutcome::Jobs(jobs) => Ok(jobs),
+            _ => Err(ApplyError::InvalidTransition),
+        }
+    }
+
+    pub async fn delete_queue(
+        &self,
+        project: ProjectId,
+        name: &str,
+        force: bool,
+    ) -> Result<bool, ApplyError> {
+        let (outcome, fx) = self
+            .store
+            .apply(QueueCommand::DeleteQueue {
+                project,
+                name: name.to_string(),
+                force,
+                now_ms: now_ms(),
+            })
+            .await?;
+        self.after_apply(&fx).await;
+        match outcome {
+            ApplyOutcome::DeleteQueue { completed } => Ok(completed),
+            _ => Err(ApplyError::InvalidTransition),
+        }
+    }
+
+    pub async fn register_worker(
+        &self,
+        project: ProjectId,
+        name: &str,
+        queues: Vec<String>,
+    ) -> Result<queue_sm::WorkerRecord, ApplyError> {
+        let worker_id = self.ulid.lock().await.generate();
+        let (outcome, _) = self
+            .store
+            .apply(QueueCommand::RegisterWorker {
+                project,
+                worker_id,
+                name: name.to_string(),
+                queues,
+                now_ms: now_ms(),
+            })
+            .await?;
+        match outcome {
+            ApplyOutcome::Workers(mut w) if !w.is_empty() => Ok(w.remove(0)),
+            _ => Err(ApplyError::InvalidTransition),
+        }
+    }
+
+    pub async fn heartbeat_worker(
+        &self,
+        project: ProjectId,
+        worker_id: Ulid,
+    ) -> Result<queue_sm::WorkerRecord, ApplyError> {
+        let (outcome, _) = self
+            .store
+            .apply(QueueCommand::HeartbeatWorker {
+                project,
+                worker_id,
+                now_ms: now_ms(),
+            })
+            .await?;
+        match outcome {
+            ApplyOutcome::Workers(mut w) if !w.is_empty() => Ok(w.remove(0)),
+            _ => Err(ApplyError::JobNotFound),
+        }
+    }
+
+    pub async fn list_workers(
+        &self,
+        project: ProjectId,
+    ) -> Result<Vec<queue_sm::WorkerRecord>, ApplyError> {
+        let (outcome, _) = self
+            .store
+            .apply(QueueCommand::ListWorkers { project })
+            .await?;
+        match outcome {
+            ApplyOutcome::Workers(w) => Ok(w),
+            _ => Err(ApplyError::InvalidTransition),
+        }
+    }
+
+    pub async fn list_queues(
+        &self,
+        project: ProjectId,
+    ) -> Result<Vec<(QueueConfig, JobCounts, String)>, ApplyError> {
+        let (outcome, _) = self
+            .store
+            .apply(QueueCommand::ListQueues { project })
+            .await?;
+        match outcome {
+            ApplyOutcome::Queues(q) => Ok(q),
+            _ => Err(ApplyError::InvalidTransition),
+        }
+    }
+
+    pub async fn get_queue_summary(
+        &self,
+        project: ProjectId,
+        name: &str,
+    ) -> Result<(QueueConfig, JobCounts), ApplyError> {
+        let (outcome, _) = self
+            .store
+            .apply(QueueCommand::GetQueueSummary {
+                project,
+                name: name.to_string(),
+            })
+            .await?;
+        match outcome {
+            ApplyOutcome::QueueSummary { config, counts, .. } => Ok((config, counts)),
+            _ => Err(ApplyError::InvalidTransition),
+        }
+    }
 }
 
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

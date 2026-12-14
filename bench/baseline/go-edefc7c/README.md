@@ -132,7 +132,7 @@ After the drain, the queue scenario reads `GET /control/v1/tenants/:id/queues/:q
 
 `qpub-bench gate <baseline-raw> <run-raw>` prints one line per cell. A throughput cell fails when the candidate median is below the baseline minimum. A latency cell fails when the median is above the baseline maximum. Lost deliveries fail when any run is above zero. The same command also fails a run with duplicate deliveries, duplicate pulls, unpulled jobs, subscribe retries, an incomplete run, or a server error line.
 
-`tests/contract/run.sh go` builds the Go server, starts it with `server.sh`, and runs the contract tests. `tests/contract/run.sh rust` does the same for the Rust binary.
+`tests/contract/run.sh go` builds the Go server, starts it with `server.sh`, and runs the contract tests. `tests/contract/run.sh rust` does the same for the Rust binary. GitHub CI does not run the contract suite; run it on your machine before merging phase work.
 
 ## Layout
 

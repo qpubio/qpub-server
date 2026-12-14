@@ -1,5 +1,5 @@
 ---
-description: Tokio runtime layout for the Rust qpub-server rewrite (contract CI)
+description: Tokio runtime layout for the Rust qpub-server rewrite (local contract tests)
 alwaysApply: true
 ---
 
@@ -11,7 +11,7 @@ The probe and contract tests (`tests/contract/run.sh rust`) start a **single-pro
 #[tokio::main(flavor = "current_thread")]
 ```
 
-Control, REST, and WebSocket listeners all multiplex on that one runtime. Subscriber drains must stay timely; otherwise `TestSlowConsumerDisconnectsWithoutLoss` fails on Linux CI (missing messages on fast readers).
+Control, REST, and WebSocket listeners all multiplex on that one runtime. Subscriber drains must stay timely; otherwise `TestSlowConsumerDisconnectsWithoutLoss` fails when you run `tests/contract/run.sh rust` locally (missing messages on fast readers).
 
 ## Rules for new phases
 
@@ -19,4 +19,4 @@ Control, REST, and WebSocket listeners all multiplex on that one runtime. Subscr
 2. **Periodic / background work** (timing wheels, heartbeat loops, compaction ticks) — same pattern: **named thread + private current-thread runtime**, not `tokio::spawn` on `main`.
 3. **WebSocket** may `tokio::spawn` only per-connection tasks that share the main runtime (one read/write loop per socket); do not add global pollers on `main`.
 
-If CI contract failures show partial fanout under load, check for new async timers or Raft/OpenRaft work attached to the WebSocket runtime before loosening the test.
+If local contract failures show partial fanout under load, check for new async timers or Raft/OpenRaft work attached to the WebSocket runtime before loosening the test.
