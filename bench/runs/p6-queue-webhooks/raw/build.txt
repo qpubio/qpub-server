@@ -1,0 +1,17 @@
+commit 94a9cfc88653f1c23da8674f987bec95db06ab78
+server source changes vs commit, outside bench/ (empty means none):
+ M Cargo.lock
+ M Cargo.toml
+ M internal/application/service/queue/router/service.go
+ M internal/bootstrap/modules/queue_module.go
+ M src/api/control.rs
+ M src/api/rest.rs
+ M src/queue/mod.rs
+ M src/queue/service.rs
+ M src/raft/queue_sm.rs
+?? src/queue/webhook.rs
+?? tests/contract/queue_webhook_test.go
+go go1.26.4 darwin/arm64
+rust rustc 1.100.1 (20ddd0171 2026-11-25)
+host Apple M2 Pro, 10 cores, 16 GiB, macOS 14.6.1
+deps postgres (PostgreSQL) 14.18 (Homebrew), Redis server v=7.2.1, nats-server nats-server: v2.10.29

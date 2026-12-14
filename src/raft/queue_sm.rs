@@ -54,6 +54,10 @@ pub struct QueueConfig {
     pub visibility_ms: u64,
     pub max_attempts: i32,
     pub status: QueueLifecycle,
+    #[serde(default)]
+    pub webhook_url: String,
+    #[serde(default)]
+    pub webhook_secret: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -65,6 +69,8 @@ impl Default for QueueConfig {
             visibility_ms: DEFAULT_VISIBILITY_MS,
             max_attempts: DEFAULT_MAX_ATTEMPTS,
             status: QueueLifecycle::Active,
+            webhook_url: String::new(),
+            webhook_secret: String::new(),
             created_at: now.clone(),
             updated_at: now,
         }
@@ -90,6 +96,17 @@ pub struct Job {
     pub error_message: String,
     pub created_at: String,
     pub updated_at: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WebhookOutboxEntry {
+    pub job_id: Ulid,
+    pub project: ProjectId,
+    pub queue: String,
+    pub payload: serde_json::Value,
+    pub attempt: i32,
+    pub url: String,
+    pub secret: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -150,7 +167,13 @@ pub enum QueueCommand {
         project: ProjectId,
         name: String,
         max_attempts: Option<i32>,
+        webhook_url: Option<String>,
+        webhook_secret: Option<String>,
     },
+    CommitWebhookDelivered {
+        job_id: Ulid,
+    },
+    ListWebhookOutbox,
     Nack {
         project: ProjectId,
         queue: String,
@@ -268,6 +291,7 @@ pub enum ApplyOutcome {
         jobs_remaining: usize,
     },
     DeletingQueues(Vec<(ProjectId, String)>),
+    WebhookOutbox(Vec<WebhookOutboxEntry>),
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -275,6 +299,7 @@ pub struct ApplySideEffect {
     pub wake: Vec<QueueKey>,
     pub lease_deadlines: Vec<(Ulid, u64)>,
     pub promote_at: Vec<(Ulid, u64)>,
+    pub webhook_wake: Vec<Ulid>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -284,6 +309,8 @@ pub struct QueueState {
     ready: HashMap<QueueKey, BTreeSet<(u64, Ulid)>>,
     counts: HashMap<QueueKey, JobCounts>,
     workers: HashMap<Ulid, WorkerRecord>,
+    #[serde(default)]
+    webhook_outbox: HashMap<Ulid, WebhookOutboxEntry>,
     next_lease_token: u64,
 }
 
@@ -295,6 +322,7 @@ impl QueueState {
             ready: HashMap::new(),
             counts: HashMap::new(),
             workers: HashMap::new(),
+            webhook_outbox: HashMap::new(),
             next_lease_token: 1,
         }
     }
@@ -462,6 +490,24 @@ pub fn apply(
             job.terminal_at = Some(now.clone());
             job.updated_at = now;
             job.lease_token = 0;
+            let snapshot = job.clone();
+            if let Some(qcfg) = state.queues.get(&key) {
+                if !qcfg.webhook_url.is_empty() {
+                    state.webhook_outbox.insert(
+                        snapshot.id.clone(),
+                        WebhookOutboxEntry {
+                            job_id: snapshot.id.clone(),
+                            project: snapshot.project,
+                            queue: snapshot.queue.clone(),
+                            payload: snapshot.payload.clone(),
+                            attempt: snapshot.attempt,
+                            url: qcfg.webhook_url.clone(),
+                            secret: qcfg.webhook_secret.clone(),
+                        },
+                    );
+                    fx.webhook_wake.push(snapshot.id.clone());
+                }
+            }
             ApplyOutcome::Acked
         }
         QueueCommand::LeaseExpired {
@@ -504,6 +550,8 @@ pub fn apply(
             project,
             name,
             max_attempts,
+            webhook_url,
+            webhook_secret,
         } => {
             let key = QueueKey {
                 project,
@@ -516,10 +564,25 @@ pub fn apply(
                         entry.max_attempts = max;
                     }
                 }
+                if let Some(url) = webhook_url {
+                    entry.webhook_url = url;
+                }
+                if let Some(secret) = webhook_secret {
+                    entry.webhook_secret = secret;
+                }
                 touch(entry);
             }
             let cfg = state.queues.get(&key).cloned().unwrap_or_default();
             ApplyOutcome::Queue(cfg)
+        }
+        QueueCommand::CommitWebhookDelivered { job_id } => {
+            state.webhook_outbox.remove(&job_id);
+            ApplyOutcome::Ack
+        }
+        QueueCommand::ListWebhookOutbox => {
+            let mut entries: Vec<_> = state.webhook_outbox.values().cloned().collect();
+            entries.sort_by(|a, b| a.job_id.as_str().cmp(b.job_id.as_str()));
+            ApplyOutcome::WebhookOutbox(entries)
         }
         QueueCommand::Nack {
             project,
@@ -1236,6 +1299,8 @@ mod tests {
                 project,
                 name: queue.clone(),
                 max_attempts: Some(1),
+                webhook_url: None,
+                webhook_secret: None,
             },
         )
         .unwrap();
@@ -1282,6 +1347,72 @@ mod tests {
         .unwrap();
         let job = state.jobs.values().next().expect("job");
         assert_eq!(job.status, JobStatus::Dlq);
+    }
+
+    #[test]
+    fn webhook_outbox_survives_replay_and_commits() {
+        let project = ProjectId(3);
+        let queue = "hooks".to_string();
+        let job_id = UlidGenerator::new().generate();
+        let mut cmds = vec![
+            QueueCommand::UpsertQueue {
+                project,
+                name: queue.clone(),
+                max_attempts: None,
+                webhook_url: Some("http://127.0.0.1:9".into()),
+                webhook_secret: Some("s".into()),
+            },
+            QueueCommand::Enqueue {
+                project,
+                queue: queue.clone(),
+                job_id: job_id.clone(),
+                payload: serde_json::json!({"k": 1}),
+                schedule_at_ms: None,
+                now_ms: 1,
+            },
+            QueueCommand::Claim {
+                project,
+                queue: queue.clone(),
+                worker_id: "w".into(),
+                batch: 1,
+                now_ms: 2,
+            },
+        ];
+        let mut state = QueueState::new();
+        let mut token = 0u64;
+        for cmd in &cmds {
+            if let QueueCommand::Claim { .. } = cmd {
+                let (ApplyOutcome::Claimed(claimed), _) = apply(&mut state, cmd.clone()).unwrap()
+                else {
+                    panic!("claim");
+                };
+                token = claimed[0].lease_token;
+            } else {
+                apply(&mut state, cmd.clone()).unwrap();
+            }
+        }
+        cmds.push(QueueCommand::Ack {
+            project,
+            queue: queue.clone(),
+            job_id: job_id.clone(),
+            worker_id: "w".into(),
+            lease_token: token,
+            result: None,
+            now_ms: 3,
+        });
+        let (_, fx) = apply(&mut state, cmds.last().unwrap().clone()).unwrap();
+        assert_eq!(fx.webhook_wake, vec![job_id.clone()]);
+        assert_eq!(state.webhook_outbox.len(), 1);
+        let restored = replay(&cmds);
+        assert_eq!(restored.webhook_outbox.len(), 1);
+        apply(
+            &mut state,
+            QueueCommand::CommitWebhookDelivered {
+                job_id: job_id.clone(),
+            },
+        )
+        .unwrap();
+        assert!(state.webhook_outbox.is_empty());
     }
 
     #[test]
