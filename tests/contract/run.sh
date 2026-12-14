@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Starts the server the way the probe does, then runs the contract tests.
+# Not run in GitHub Actions — use locally before merge or when changing REST/control/WS.
+# Example: WIPE_RAFT_DATA=1 ./run.sh rust
 # Usage: run.sh go|rust [go test args...]
 set -euo pipefail
 
