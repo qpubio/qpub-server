@@ -1181,7 +1181,7 @@ mod tests {
         let mut now = 1_000u64;
         let mut job_ids = Vec::new();
         for _ in 0..80 {
-            match rng.gen_range(0..4) {
+            match rng.random_range(0..4) {
                 0 => {
                     let id = gen.generate();
                     job_ids.push(id.clone());
@@ -1204,7 +1204,7 @@ mod tests {
                     });
                 }
                 2 if !job_ids.is_empty() => {
-                    let idx = rng.gen_range(0..job_ids.len());
+                    let idx = rng.random_range(0..job_ids.len());
                     cmds.push(QueueCommand::LeaseExpired {
                         job_id: job_ids[idx].clone(),
                         lease_token: 1,
@@ -1213,7 +1213,7 @@ mod tests {
                 }
                 _ => {}
             }
-            now += rng.gen_range(1..50);
+            now += rng.random_range(1..50);
         }
         let a = replay(&cmds);
         let b = replay(&cmds);

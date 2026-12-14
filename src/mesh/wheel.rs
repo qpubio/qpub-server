@@ -70,7 +70,7 @@ mod tests {
         let start_ms = 1_000_000u64;
         let mut wheel = TimingWheel::new(start_ms);
         for i in 0..100_000u64 {
-            let deadline = start_ms + rng.gen_range(1..50_000);
+            let deadline = start_ms + rng.random_range(1..50_000);
             wheel.insert(WheelTimer::new(deadline, i));
         }
         let end_ms = start_ms + 50_000;
