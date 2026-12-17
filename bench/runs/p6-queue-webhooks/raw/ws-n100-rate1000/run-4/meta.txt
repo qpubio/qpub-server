@@ -1,0 +1,14 @@
+scenario ws-n100-rate1000
+run 4
+command qpub-bench ws -subs 100 -mode rate -rate 1000 -warmup 5s -duration 30s
+started 2026-12-14T20:26:23Z
+uptime 23:56  up 1 day, 11:44, 3 users, load averages: 13.91 14.96 15.27
+top CPU consumers before the run:
+232.6 /Applications/V2Box.app/Contents/PlugIns/PacketTunnel.appex/Contents/MacOS/PacketTunnel
+169.2 /Applications/Spotify.app/Contents/Frameworks/Spotify Helper (Renderer).app/Contents/MacOS/Spotify Helper (Renderer)
+  5.6 /Applications/V2Box.app/Contents/MacOS/V2Box
+  4.9 Cursor Helper (Plugin): extension-host (user) qpub-server [1-1]
+  4.6 /Users/ali/Dev/qpub/qpub-server/bench/baseline/go-edefc7c/.run/rust/bin/qpub-server
+  2.3 Cursor Helper (Plugin): extension-host (retrieval) qpub-server [1-54]
+  1.4 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/Support/fseventsd
+  1.3 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/158.0.8127.108/Helpers/Google Chrome Helper (Aperitif Renderer).app/Contents/MacOS/Google Chrome Helper (Aperitif Renderer)

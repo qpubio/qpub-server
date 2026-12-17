@@ -1,0 +1,14 @@
+scenario ws-n1000-rate100
+run 2
+command qpub-bench ws -subs 1000 -mode rate -rate 100 -warmup 5s -duration 30s
+started 2026-12-14T20:09:52Z
+uptime 23:39  up 1 day, 11:27, 3 users, load averages: 15.52 16.17 15.38
+top CPU consumers before the run:
+281.9 /Applications/V2Box.app/Contents/PlugIns/PacketTunnel.appex/Contents/MacOS/PacketTunnel
+ 32.6 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 20.9 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Renderer).app/Contents/MacOS/Cursor Helper (Renderer)
+ 10.2 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper.app/Contents/MacOS/Cursor Helper
+  5.5 /Applications/V2Box.app/Contents/MacOS/V2Box
+  3.3 /Users/ali/Dev/qpub/qpub-server/bench/baseline/go-edefc7c/.run/rust/bin/qpub-server
+  2.4 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/158.0.8127.108/Helpers/Google Chrome Helper (Aperitif Renderer).app/Contents/MacOS/Google Chrome Helper (Aperitif Renderer)
+  2.1 grok-agents

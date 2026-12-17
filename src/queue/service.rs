@@ -14,6 +14,7 @@ use crate::raft::queue_sm::{
 };
 
 use super::waiter::{WaitKey, WaiterRegistry};
+use super::webhook;
 
 #[derive(Clone, Eq, Hash, PartialEq)]
 struct LeaseKey {
@@ -35,11 +36,15 @@ pub struct QueueService {
     wheel: Arc<Mutex<TimingWheel>>,
     timers: Arc<Mutex<HashMap<u64, TimerKind>>>,
     next_timer_id: Arc<AtomicU64>,
+    webhook_notify: Arc<tokio::sync::Notify>,
 }
 
 impl QueueService {
     pub fn new(store: QueueStore) -> Arc<Self> {
         let now = now_ms();
+        let webhook_notify = Arc::new(tokio::sync::Notify::new());
+        webhook::WebhookDispatcher::spawn(store.clone(), Arc::clone(&webhook_notify));
+        webhook::WebhookDispatcher::poke(&webhook_notify);
         Arc::new(Self {
             store,
             ulid: Mutex::new(UlidGenerator::new()),
@@ -48,6 +53,7 @@ impl QueueService {
             wheel: Arc::new(Mutex::new(TimingWheel::new(now))),
             timers: Arc::new(Mutex::new(HashMap::new())),
             next_timer_id: Arc::new(AtomicU64::new(1)),
+            webhook_notify,
         })
     }
 
@@ -129,6 +135,9 @@ impl QueueService {
         for (job, at) in &fx.promote_at {
             self.register_timer(*at, TimerKind::Promote { job: job.clone() })
                 .await;
+        }
+        if !fx.webhook_wake.is_empty() {
+            webhook::WebhookDispatcher::poke(&self.webhook_notify);
         }
     }
 
@@ -328,6 +337,8 @@ impl QueueService {
         project: ProjectId,
         name: &str,
         max_attempts: Option<i32>,
+        webhook_url: Option<String>,
+        webhook_secret: Option<String>,
     ) -> Result<QueueConfig, ApplyError> {
         let (outcome, fx) = self
             .store
@@ -335,6 +346,8 @@ impl QueueService {
                 project,
                 name: name.to_string(),
                 max_attempts,
+                webhook_url,
+                webhook_secret,
             })
             .await?;
         self.after_apply(&fx).await;

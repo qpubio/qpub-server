@@ -19,6 +19,7 @@ import (
 	"github.com/qpubio/qpub-server/internal/domain/queue/lifecycle"
 	domainRouter "github.com/qpubio/qpub-server/internal/domain/queue/router"
 	queueTelemetry "github.com/qpubio/qpub-server/internal/domain/queue/telemetry"
+	webhookDispatch "github.com/qpubio/qpub-server/internal/application/service/queue/dispatch/webhook"
 	domainWorker "github.com/qpubio/qpub-server/internal/domain/queue/worker"
 	"github.com/qpubio/qpub-server/internal/infrastructure/logger"
 	"github.com/qpubio/qpub-server/internal/shared/clock"
@@ -48,6 +49,7 @@ type Service struct {
 	logger         logger.Service
 	queueService   domainQueue.Service
 	guard          *lifecycle.Guard
+	webhook        *webhookDispatch.Service
 }
 
 func NewService(
@@ -62,6 +64,7 @@ func NewService(
 	instanceID id.ULID,
 	queueService domainQueue.Service,
 	guard *lifecycle.Guard,
+	webhookSvc *webhookDispatch.Service,
 	logger logger.Service,
 ) domainRouter.Service {
 	return &Service{
@@ -76,6 +79,7 @@ func NewService(
 		instanceID:     instanceID,
 		queueService:   queueService,
 		guard:          guard,
+		webhook:        webhookSvc,
 		logger:         logger,
 	}
 }
@@ -320,6 +324,14 @@ func (s *Service) Ack(ctx context.Context, req domainJob.AckRequest) (*receipt.R
 		WorkerID:  req.WorkerID,
 		Attempt:   j.Attempt,
 	})
+
+	if s.webhook != nil {
+		if q, err := s.queueRepo.FindByProjectAndName(req.ProjectID, req.QueueName); err == nil && q.WebhookURL != "" {
+			if err := s.webhook.Dispatch(ctx, *q, *j); err != nil {
+				s.logger.Warn(log.Queue, "Webhook dispatch failed job=%s err=%v", j.ID, err)
+			}
+		}
+	}
 
 	return receipt.New(receipt.CreateParams{
 		EnvelopeID: env.ID(),

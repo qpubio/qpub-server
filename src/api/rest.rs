@@ -104,6 +104,10 @@ fn forbidden() -> Response {
 struct UpsertQueueBody {
     #[serde(default)]
     max_attempts: Option<i32>,
+    #[serde(default)]
+    webhook_url: Option<String>,
+    #[serde(default)]
+    webhook_secret: Option<String>,
 }
 
 async fn upsert_queue(
@@ -116,17 +120,24 @@ async fn upsert_queue(
     if !authed.permission.allows_enqueue(&resource) {
         return forbidden();
     }
-    let max_attempts = if body.is_empty() || body.as_ref() == b"null" {
-        None
+    let (max_attempts, webhook_url, webhook_secret) = if body.is_empty() || body.as_ref() == b"null"
+    {
+        (None, None, None)
     } else {
         match serde_json::from_slice::<UpsertQueueBody>(&body) {
-            Ok(b) => b.max_attempts,
+            Ok(b) => (b.max_attempts, b.webhook_url, b.webhook_secret),
             Err(_) => return bad_request("Invalid request body"),
         }
     };
     match app
         .queues
-        .upsert_queue(authed.project, &queue_name, max_attempts)
+        .upsert_queue(
+            authed.project,
+            &queue_name,
+            max_attempts,
+            webhook_url,
+            webhook_secret,
+        )
         .await
     {
         Ok(cfg) => Json(queue_json(&queue_name, &cfg)).into_response(),
@@ -520,7 +531,7 @@ fn queue_json(name: &str, cfg: &QueueConfig) -> Value {
         "max_attempts": cfg.max_attempts,
         "retention": "168h0m0s",
         "max_payload_bytes": 1_048_576,
-        "webhook_url": "",
+        "webhook_url": cfg.webhook_url,
         "created_at": cfg.created_at,
         "updated_at": cfg.updated_at,
     })

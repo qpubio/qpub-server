@@ -303,6 +303,10 @@ func (m *QueueModule) Register(c *container.Container) error {
 		if err != nil {
 			return nil, err
 		}
+		webhookSvc, err := container.GetTyped[*webhook.Service](c)
+		if err != nil {
+			return nil, err
+		}
 		return queueRouterApp.NewService(
 			jobRepository,
 			queueRepository,
@@ -315,6 +319,7 @@ func (m *QueueModule) Register(c *container.Container) error {
 			instanceID,
 			queueService,
 			guard,
+			webhookSvc,
 			logger,
 		), nil
 	})

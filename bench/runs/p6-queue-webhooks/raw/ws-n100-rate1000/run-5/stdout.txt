@@ -1,0 +1,1 @@
+ws-n100-rate1000: 30002 pubs in 30.0s (999/s), 99907 deliveries/s, p50 0.62ms p99 396.11ms, lost 0, errors 0, complete=true
