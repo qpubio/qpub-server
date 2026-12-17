@@ -15,6 +15,13 @@ use crate::raft::meta_sm::now_rfc3339;
 
 use crate::api::protocol;
 
+#[derive(Clone, Debug)]
+pub struct PublishResult {
+    pub message_id: Ulid,
+    pub timestamp: String,
+    pub payload_count: usize,
+}
+
 pub struct Session {
     pub project: ProjectId,
     pub permission: Permission,
@@ -193,11 +200,29 @@ impl Hub {
             .get("messages")
             .cloned()
             .unwrap_or(Value::Array(Vec::new()));
+        let result = self.fanout_publish(session.project, channel, &messages, inbound_bytes);
+        let ack = protocol::data(
+            9,
+            result.message_id.as_str(),
+            &result.timestamp,
+            channel,
+            &messages,
+        );
+        let _ = session.out.enqueue(ack);
+    }
+
+    pub fn fanout_publish(
+        &self,
+        project: ProjectId,
+        channel: &str,
+        messages: &Value,
+        inbound_bytes: usize,
+    ) -> PublishResult {
         let id = self.ids.lock().expect("ids").generate();
         let timestamp = now_rfc3339();
-        let broadcast = protocol::data(10, id.as_str(), &timestamp, channel, &messages);
-        let ack = protocol::data(9, id.as_str(), &timestamp, channel, &messages);
-        let targets = self.sublist.matches(session.project, channel);
+        let payload_count = messages.as_array().map(|a| a.len()).unwrap_or(0);
+        let broadcast = protocol::data(10, id.as_str(), &timestamp, channel, messages);
+        let targets = self.sublist.matches(project, channel);
         let subscribers = {
             let conns = self.conns.lock().expect("conns");
             targets
@@ -205,16 +230,19 @@ impl Hub {
                 .filter_map(|target| conns.get(target.0 as usize).cloned())
                 .collect::<Vec<_>>()
         };
-        self.telemetry
-            .record_publish(session.project, inbound_bytes as i64);
+        self.telemetry.record_publish(project, inbound_bytes as i64);
         let frame_bytes = broadcast.len() as i64;
         for subscriber in subscribers {
             match subscriber.out.enqueue(broadcast.clone()) {
-                Ok(()) => self.telemetry.record_delivery(session.project, frame_bytes),
-                Err(_) => self.telemetry.record_drop(session.project),
+                Ok(()) => self.telemetry.record_delivery(project, frame_bytes),
+                Err(_) => self.telemetry.record_drop(project),
             }
         }
-        let _ = session.out.enqueue(ack);
+        PublishResult {
+            message_id: id,
+            timestamp,
+            payload_count,
+        }
     }
 
     fn on_ping(&self, idx: ConnIdx, value: &Value) {

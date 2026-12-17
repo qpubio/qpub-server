@@ -5,4 +5,4 @@ mod router;
 mod sublist;
 
 pub use conn::{ConnIdx, ConnOut, Outbound};
-pub use router::{Hub, Session};
+pub use router::{Hub, PublishResult, Session};

@@ -13,12 +13,18 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{health, AppState};
-use crate::auth::{self, Permission};
+use crate::auth::{self, token, Permission};
 use crate::id::{self, ProjectId};
+use crate::pubsub::PublishResult;
 use crate::raft::queue_sm::{ApplyError, Job, JobStatus, QueueConfig, QueueLifecycle};
 
 pub fn router(state: AppState) -> Router {
-    let api = Router::new()
+    let product = Router::new()
+        .route(
+            "/channel/{channel_name}/messages",
+            post(publish_channel_messages),
+        )
+        .route("/channels/messages", post(publish_channels_messages))
         .route("/queue/{queue_name}", put(upsert_queue).get(get_queue))
         .route("/queue/{queue_name}/jobs", post(enqueue_job).get(list_jobs))
         .route(
@@ -33,16 +39,28 @@ pub fn router(state: AppState) -> Router {
         .route("/workers/heartbeat", post(heartbeat_worker))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
+            require_api_key_or_token,
+        ));
+
+    let issue = Router::new()
+        .route("/key/{key_id}/token/issue", post(issue_token))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
             require_api_key,
-        ))
-        .with_state(state);
-    Router::new().route("/health", get(health)).nest("/v1", api)
+        ));
+
+    let request = Router::new().route("/key/{key_id}/token/request", post(request_token));
+
+    let v1 = issue.merge(request).merge(product).with_state(state);
+    Router::new().route("/health", get(health)).nest("/v1", v1)
 }
 
 #[derive(Clone)]
 struct Authed {
     project: ProjectId,
     permission: Permission,
+    public_id: String,
+    secret: String,
 }
 
 async fn require_api_key(
@@ -50,46 +68,147 @@ async fn require_api_key(
     mut request: axum::extract::Request,
     next: middleware::Next,
 ) -> Response {
-    match authenticate(&app, request.headers()) {
+    match authenticate_api_key(&app, request.headers(), None) {
         Ok(authed) => {
             request.extensions_mut().insert(authed);
             next.run(request).await
         }
-        Err(response) => response,
+        Err(_) => unauthorized_api_key(),
     }
 }
 
-fn authenticate(app: &AppState, headers: &HeaderMap) -> Result<Authed, Response> {
-    let header = headers
+async fn require_api_key_or_token(
+    State(app): State<AppState>,
+    mut request: axum::extract::Request,
+    next: middleware::Next,
+) -> Response {
+    let query = request.uri().query().unwrap_or_default().to_string();
+    match authenticate_api_key(&app, request.headers(), Some(&query)) {
+        Ok(authed) => {
+            request.extensions_mut().insert(authed);
+            next.run(request).await
+        }
+        Err(api_key_err) => {
+            if let Ok(authed) = authenticate_bearer(&app, request.headers(), &query) {
+                request.extensions_mut().insert(authed);
+                next.run(request).await
+            } else {
+                api_key_err
+            }
+        }
+    }
+}
+
+fn authenticate_api_key(
+    app: &AppState,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Result<Authed, Response> {
+    let parts = if let Some(hdr) = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-        .filter(|value| value.starts_with("Basic "));
-    let parts = if let Some(header) = header {
-        auth::parse_basic_authorization(header).map_err(|_| unauthorized())?
+        .filter(|value| value.starts_with("Basic "))
+    {
+        auth::parse_basic_authorization(hdr).map_err(|_| unauthorized_or_token())?
+    } else if let Some(q) = query.and_then(api_key_from_query) {
+        auth::parse_api_key_query(q).map_err(|_| unauthorized_or_token())?
     } else {
-        return Err(unauthorized());
+        return Err(unauthorized_or_token());
     };
-    let internal =
-        id::parse_hash_id(&parts.public_id, app.cfg.hash_length).map_err(|_| unauthorized())?;
+    resolve_key(app, &parts)
+}
+
+fn api_key_from_query(query: &str) -> Option<&str> {
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=')?;
+        if k == "api_key" {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn authenticate_bearer(
+    app: &AppState,
+    headers: &HeaderMap,
+    query: &str,
+) -> Result<Authed, Response> {
+    let token_str = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(token::bearer_from_header)
+        .or_else(|| access_token_from_query(query))
+        .ok_or_else(unauthorized_or_token)?;
+    let token_str = if headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.starts_with("Bearer "))
+        .unwrap_or(false)
+    {
+        token_str.to_string()
+    } else {
+        token::query_unescape_token(token_str)
+    };
+    let meta = app.meta.load();
+    let (key, verified) =
+        token::authenticate_api_key_token(&app.cfg.token, &meta, &token_str, app.cfg.hash_length)
+            .map_err(|_| unauthorized_or_token())?;
+    let permission =
+        token::effective_permission(&key, &verified).map_err(|_| unauthorized_or_token())?;
+    Ok(Authed {
+        project: key.tenant,
+        permission,
+        public_id: key.public_id.as_str().to_string(),
+        secret: key.secret.clone(),
+    })
+}
+
+fn access_token_from_query(query: &str) -> Option<&str> {
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=')?;
+        if k == "access_token" && !v.is_empty() {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn resolve_key(app: &AppState, parts: &auth::ApiKeyParts) -> Result<Authed, Response> {
+    let internal = id::parse_hash_id(&parts.public_id, app.cfg.hash_length)
+        .map_err(|_| unauthorized_or_token())?;
     let meta = app.meta.load();
     let Some(key) = meta.key(internal) else {
-        return Err(unauthorized());
+        return Err(unauthorized_or_token());
     };
-    if key.secret != parts.secret {
-        return Err(unauthorized());
+    if key.secret != parts.secret || key.status != crate::raft::meta_sm::KeyStatus::Active {
+        return Err(unauthorized_or_token());
     }
     Ok(Authed {
         project: key.tenant,
         permission: key.permission.clone(),
+        public_id: key.public_id.as_str().to_string(),
+        secret: key.secret.clone(),
     })
 }
 
-fn unauthorized() -> Response {
+fn unauthorized_or_token() -> Response {
     (
         StatusCode::UNAUTHORIZED,
         Json(json!({"error": "Invalid API key or token"})),
     )
         .into_response()
+}
+
+fn unauthorized_api_key() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({"error": "Invalid or missing API key"})),
+    )
+        .into_response()
+}
+
+fn unauthorized_msg(msg: &str) -> Response {
+    (StatusCode::UNAUTHORIZED, Json(json!({"error": msg}))).into_response()
 }
 
 fn forbidden() -> Response {
@@ -98,6 +217,162 @@ fn forbidden() -> Response {
         Json(json!({"error": "Insufficient permissions"})),
     )
         .into_response()
+}
+
+fn forbidden_publish(channel: &str) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({"error": format!("Permission denied to publish to channel: {channel}")})),
+    )
+        .into_response()
+}
+
+#[derive(Deserialize, Default)]
+struct IssueTokenBody {
+    #[serde(default)]
+    permission: Option<Value>,
+    #[serde(default)]
+    alias: String,
+    #[serde(default, rename = "expiresIn")]
+    expires_in: Option<i64>,
+}
+
+async fn issue_token(
+    State(app): State<AppState>,
+    Extension(authed): Extension<Authed>,
+    body: Bytes,
+) -> Response {
+    let body: IssueTokenBody = if body.is_empty() || body.as_ref() == b"null" {
+        IssueTokenBody::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(b) => b,
+            Err(_) => return bad_request("Invalid request body"),
+        }
+    };
+    let mut permission = body.permission;
+    if permission
+        .as_ref()
+        .is_none_or(|p| !token::permission_has_data(p))
+    {
+        permission = Some(authed.permission.to_json());
+    }
+    let mut expires = app.cfg.token.api_key_duration_secs;
+    if let Some(secs) = body.expires_in {
+        if secs <= 0 {
+            return bad_request("expiresIn must be greater than 0");
+        }
+        if secs as u64 > app.cfg.token.api_key_max_duration_secs {
+            return bad_request("expiresIn exceeds maximum allowed duration");
+        }
+        expires = secs as u64;
+    }
+    match token::issue_api_key_token(
+        &app.cfg.token,
+        &authed.public_id,
+        &authed.secret,
+        permission,
+        &body.alias,
+        expires,
+    ) {
+        Ok(tok) => Json(json!({"token": tok})).into_response(),
+        Err(_) => internal(),
+    }
+}
+
+async fn request_token(
+    State(app): State<AppState>,
+    Path(key_id): Path<String>,
+    Json(body): Json<token::TokenRequestBody>,
+) -> Response {
+    let meta = app.meta.load();
+    let key_internal = match id::parse_hash_id(&body.aki, app.cfg.hash_length) {
+        Ok(id) => id,
+        Err(_) => return bad_request("Invalid API key identifier (aki)"),
+    };
+    let Some(key) = meta.key(key_internal) else {
+        return unauthorized_msg("API key not found");
+    };
+    let permission = match token::verify_token_request(key, &key_id, &body) {
+        Ok(p) => p,
+        Err(token::TokenError::BadSignature) => {
+            return unauthorized_msg("Invalid token request signature");
+        }
+        Err(_) => return bad_request("Invalid token request payload"),
+    };
+    let expires = app.cfg.token.api_key_duration_secs;
+    match token::issue_api_key_token(
+        &app.cfg.token,
+        key.public_id.as_str(),
+        &key.secret,
+        Some(permission.to_json()),
+        &body.alias,
+        expires,
+    ) {
+        Ok(tok) => Json(json!({"token": tok})).into_response(),
+        Err(_) => internal(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct RestPublishBody {
+    #[serde(default)]
+    channels: Vec<String>,
+    #[serde(default)]
+    messages: Vec<Value>,
+}
+
+async fn publish_channel_messages(
+    State(app): State<AppState>,
+    Extension(authed): Extension<Authed>,
+    Path(channel_name): Path<String>,
+    Json(body): Json<RestPublishBody>,
+) -> Response {
+    publish_messages(&app, &authed, vec![channel_name], body.messages).await
+}
+
+async fn publish_channels_messages(
+    State(app): State<AppState>,
+    Extension(authed): Extension<Authed>,
+    Json(body): Json<RestPublishBody>,
+) -> Response {
+    if body.channels.is_empty() {
+        return bad_request("Channel name is required");
+    }
+    publish_messages(&app, &authed, body.channels, body.messages).await
+}
+
+async fn publish_messages(
+    app: &AppState,
+    authed: &Authed,
+    channels: Vec<String>,
+    messages: Vec<Value>,
+) -> Response {
+    if messages.is_empty() {
+        return bad_request("At least one message is required");
+    }
+    let messages = Value::Array(messages);
+    let inbound = messages.to_string().len();
+    let mut published = Vec::new();
+    for channel in &channels {
+        if !authed.permission.allows_publish(channel) {
+            return forbidden_publish(channel);
+        }
+        let result = app
+            .hub
+            .fanout_publish(authed.project, channel, &messages, inbound);
+        published.push(publish_dto(channel, &result));
+    }
+    (StatusCode::CREATED, Json(json!({"published": published}))).into_response()
+}
+
+fn publish_dto(channel: &str, result: &PublishResult) -> Value {
+    json!({
+        "channel": channel,
+        "message_id": result.message_id.as_str(),
+        "published_at": result.timestamp,
+        "payload_count": result.payload_count,
+    })
 }
 
 #[derive(Deserialize, Default)]

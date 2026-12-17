@@ -9,6 +9,14 @@ pub enum FsyncMode {
     Plain,
 }
 
+/// JWT signing and lifetime (mirrors `internal/config/auth/token.go`).
+#[derive(Clone, Debug)]
+pub struct TokenConfig {
+    pub signing_method: String,
+    pub api_key_duration_secs: u64,
+    pub api_key_max_duration_secs: u64,
+}
+
 /// Listener ports and the control-plane token.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -19,6 +27,7 @@ pub struct Config {
     pub hash_length: usize,
     pub data_dir: PathBuf,
     pub fsync: FsyncMode,
+    pub token: TokenConfig,
 }
 
 impl Config {
@@ -46,8 +55,22 @@ impl Config {
                 "plain" => FsyncMode::Plain,
                 _ => FsyncMode::Full,
             },
+            token: TokenConfig {
+                signing_method: std::env::var("TOKEN_SIGNING_METHOD")
+                    .unwrap_or_else(|_| "HS256".into()),
+                api_key_duration_secs: env_u64("TOKEN_API_KEY_DURATION_SECS", 3600),
+                api_key_max_duration_secs: env_u64("TOKEN_API_KEY_MAX_DURATION_SECS", 86400),
+            },
         }
     }
+}
+
+fn env_u64(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(default)
 }
 
 fn port(name: &str, default: u16) -> u16 {

@@ -1,6 +1,6 @@
 //! The only writer of tenant, limit, and API-key state.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -74,6 +74,7 @@ pub struct Meta {
     limits: BTreeMap<ProjectId, Limits>,
     keys: BTreeMap<i64, ApiKey>,
     next_key_id: i64,
+    revoked_jtis: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -108,6 +109,9 @@ pub enum MetaCommand {
     },
     MarkTenantDeleting {
         id: ProjectId,
+    },
+    RevokeToken {
+        jti: String,
     },
 }
 
@@ -154,7 +158,12 @@ impl Meta {
             limits: BTreeMap::new(),
             keys: BTreeMap::new(),
             next_key_id: 1,
+            revoked_jtis: BTreeSet::new(),
         }
+    }
+
+    pub fn is_revoked(&self, jti: &str) -> bool {
+        self.revoked_jtis.contains(jti)
     }
 
     #[allow(dead_code)] // unit test asserts a single tenant remains
@@ -234,6 +243,12 @@ pub fn apply(meta: &mut Meta, cmd: MetaCommand) -> Result<ApplyOutcome, ApplyErr
             internal_id,
         } => delete_key(meta, tenant, internal_id),
         MetaCommand::MarkTenantDeleting { id } => mark_tenant_deleting(meta, id),
+        MetaCommand::RevokeToken { jti } => {
+            if !jti.is_empty() {
+                meta.revoked_jtis.insert(jti);
+            }
+            Ok(ApplyOutcome::Ack)
+        }
     }
 }
 

@@ -16,7 +16,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
 
 use crate::api::protocol;
-use crate::auth::{self, Permission};
+use crate::auth::{self, token, Permission};
 use crate::id::{self, ProjectId};
 use crate::pubsub::{ConnIdx, ConnOut, Outbound, Session};
 
@@ -32,6 +32,7 @@ pub fn router(state: AppState) -> Router {
 #[derive(Deserialize)]
 struct WsQuery {
     api_key: Option<String>,
+    access_token: Option<String>,
     alias: Option<String>,
 }
 
@@ -56,30 +57,75 @@ async fn v1(
 }
 
 fn authenticate(app: &AppState, headers: &HeaderMap, query: &WsQuery) -> Result<Authed, Response> {
-    let header = headers
+    if let Some(hdr) = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-        .filter(|value| value.starts_with("Basic "));
-    let parts = if let Some(header) = header {
-        auth::parse_basic_authorization(header).map_err(|_| unauthorized())?
-    } else if let Some(key) = query.api_key.as_deref() {
-        auth::parse_api_key_query(key).map_err(|_| unauthorized())?
-    } else {
-        return Err(unauthorized());
-    };
+        .filter(|value| value.starts_with("Basic "))
+    {
+        let parts = auth::parse_basic_authorization(hdr).map_err(|_| unauthorized())?;
+        return resolve_api_key(app, &parts, query.alias.clone());
+    }
+    if let Some(key) = query.api_key.as_deref() {
+        let parts = auth::parse_api_key_query(key).map_err(|_| unauthorized())?;
+        return resolve_api_key(app, &parts, query.alias.clone());
+    }
+    let token_str = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(token::bearer_from_header)
+        .map(str::to_string)
+        .or_else(|| {
+            query
+                .access_token
+                .as_deref()
+                .map(token::query_unescape_token)
+        });
+    if let Some(token_str) = token_str {
+        let meta = app.meta.load();
+        let (key, verified) = token::authenticate_api_key_token(
+            &app.cfg.token,
+            &meta,
+            &token_str,
+            app.cfg.hash_length,
+        )
+        .map_err(|_| unauthorized())?;
+        let permission =
+            token::effective_permission(&key, &verified).map_err(|_| unauthorized())?;
+        let alias = if verified.alias.is_empty() {
+            query.alias.clone().unwrap_or_default()
+        } else {
+            verified.alias
+        };
+        return Ok(Authed {
+            project: key.tenant,
+            permission,
+            alias,
+        });
+    }
+    Err(unauthorized())
+}
+
+fn resolve_api_key(
+    app: &AppState,
+    parts: &auth::ApiKeyParts,
+    alias: Option<String>,
+) -> Result<Authed, Response> {
     let internal =
         id::parse_hash_id(&parts.public_id, app.cfg.hash_length).map_err(|_| unauthorized())?;
     let meta = app.meta.load();
     let Some(key) = meta.key(internal) else {
         return Err(unauthorized());
     };
-    if key.secret != parts.secret || key.internal_id != internal {
+    if key.secret != parts.secret
+        || key.internal_id != internal
+        || key.status != crate::raft::meta_sm::KeyStatus::Active
+    {
         return Err(unauthorized());
     }
     Ok(Authed {
         project: key.tenant,
         permission: key.permission.clone(),
-        alias: query.alias.clone().unwrap_or_default(),
+        alias: alias.unwrap_or_default(),
     })
 }
 
