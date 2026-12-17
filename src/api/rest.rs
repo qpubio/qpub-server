@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use super::{health, AppState};
 use crate::auth::{self, token, Permission};
-use crate::id::{self, ProjectId};
+use crate::id::{self, TenantId};
 use crate::pubsub::PublishResult;
 use crate::raft::queue_sm::{ApplyError, Job, JobStatus, QueueConfig, QueueLifecycle};
 
@@ -57,7 +57,7 @@ pub fn router(state: AppState) -> Router {
 
 #[derive(Clone)]
 struct Authed {
-    project: ProjectId,
+    tenant: TenantId,
     permission: Permission,
     public_id: String,
     secret: String,
@@ -156,7 +156,7 @@ fn authenticate_bearer(
     let permission =
         token::effective_permission(&key, &verified).map_err(|_| unauthorized_or_token())?;
     Ok(Authed {
-        project: key.tenant,
+        tenant: key.tenant,
         permission,
         public_id: key.public_id.as_str().to_string(),
         secret: key.secret.clone(),
@@ -184,7 +184,7 @@ fn resolve_key(app: &AppState, parts: &auth::ApiKeyParts) -> Result<Authed, Resp
         return Err(unauthorized_or_token());
     }
     Ok(Authed {
-        project: key.tenant,
+        tenant: key.tenant,
         permission: key.permission.clone(),
         public_id: key.public_id.as_str().to_string(),
         secret: key.secret.clone(),
@@ -360,7 +360,7 @@ async fn publish_messages(
         }
         let result = app
             .hub
-            .fanout_publish(authed.project, channel, &messages, inbound);
+            .fanout_publish(authed.tenant, channel, &messages, inbound);
         published.push(publish_dto(channel, &result));
     }
     (StatusCode::CREATED, Json(json!({"published": published}))).into_response()
@@ -407,7 +407,7 @@ async fn upsert_queue(
     match app
         .queues
         .upsert_queue(
-            authed.project,
+            authed.tenant,
             &queue_name,
             max_attempts,
             webhook_url,
@@ -425,7 +425,7 @@ async fn get_queue(
     Extension(authed): Extension<Authed>,
     Path(queue_name): Path<String>,
 ) -> Response {
-    match app.queues.ensure_queue(authed.project, &queue_name).await {
+    match app.queues.ensure_queue(authed.tenant, &queue_name).await {
         Ok(cfg) => Json(queue_json(&queue_name, &cfg)).into_response(),
         Err(ApplyError::QueueNotFound) => not_found("Queue not found"),
         Err(_) => internal(),
@@ -450,7 +450,7 @@ async fn enqueue_job(
     }
     match app
         .queues
-        .enqueue(authed.project, &queue_name, body.payload)
+        .enqueue(authed.tenant, &queue_name, body.payload)
         .await
     {
         Ok(job) => (
@@ -488,7 +488,7 @@ async fn pull_jobs(
     match app
         .queues
         .pull(
-            authed.project,
+            authed.tenant,
             &queue_name,
             &body.worker_id,
             body.batch_size,
@@ -528,7 +528,7 @@ async fn ack_job(
     match app
         .queues
         .ack(
-            authed.project,
+            authed.tenant,
             &queue_name,
             job_id,
             &body.worker_id,
@@ -572,7 +572,7 @@ async fn nack_job(
     match app
         .queues
         .nack(
-            authed.project,
+            authed.tenant,
             &queue_name,
             job_id,
             &body.worker_id,
@@ -600,7 +600,7 @@ async fn cancel_job(
         return forbidden();
     }
     let job_id = id::Ulid::from_encoded(job_id);
-    match app.queues.cancel(authed.project, &queue_name, job_id).await {
+    match app.queues.cancel(authed.tenant, &queue_name, job_id).await {
         Ok(job) => Json(job_dto(&job)).into_response(),
         Err(ApplyError::JobNotFound) => not_found("Job not found"),
         Err(ApplyError::InvalidTransition) => bad_request("invalid transition"),
@@ -620,7 +620,7 @@ async fn retry_job(
     let job_id = id::Ulid::from_encoded(job_id);
     match app
         .queues
-        .retry_job(authed.project, &queue_name, job_id)
+        .retry_job(authed.tenant, &queue_name, job_id)
         .await
     {
         Ok(job) => Json(job_dto(&job)).into_response(),
@@ -640,11 +640,7 @@ async fn get_job(
         return forbidden();
     }
     let job_id = id::Ulid::from_encoded(job_id);
-    match app
-        .queues
-        .get_job(authed.project, &queue_name, job_id)
-        .await
-    {
+    match app.queues.get_job(authed.tenant, &queue_name, job_id).await {
         Ok(job) => Json(job_dto(&job)).into_response(),
         Err(ApplyError::JobNotFound) => not_found("Job not found"),
         Err(_) => internal(),
@@ -674,7 +670,7 @@ async fn list_jobs(
     };
     match app
         .queues
-        .list_jobs(authed.project, &queue_name, status, 100, 0)
+        .list_jobs(authed.tenant, &queue_name, status, 100, 0)
         .await
     {
         Ok(jobs) => Json(json!({
@@ -702,14 +698,14 @@ async fn register_worker(
     }
     match app
         .queues
-        .register_worker(_authed.project, &body.name, body.queues)
+        .register_worker(_authed.tenant, &body.name, body.queues)
         .await
     {
         Ok(w) => (
             StatusCode::CREATED,
             Json(json!({
                 "id": w.id.as_str(),
-                "project_id": id::project_public_id(w.project, app.cfg.hash_length).as_str(),
+                "tenant_id": id::tenant_public_id(w.tenant, app.cfg.hash_length).as_str(),
                 "name": w.name,
                 "queues": w.queues,
                 "last_seen_at": ms_to_rfc3339(w.last_seen_ms),
@@ -737,10 +733,10 @@ async fn heartbeat_worker(
         return bad_request("Invalid request body");
     }
     let wid = id::Ulid::from_encoded(body.worker_id);
-    match app.queues.heartbeat_worker(authed.project, wid).await {
+    match app.queues.heartbeat_worker(authed.tenant, wid).await {
         Ok(w) => Json(json!({
             "id": w.id.as_str(),
-            "project_id": id::project_public_id(w.project, app.cfg.hash_length).as_str(),
+            "tenant_id": id::tenant_public_id(w.tenant, app.cfg.hash_length).as_str(),
             "name": w.name,
             "queues": w.queues,
             "last_seen_at": ms_to_rfc3339(w.last_seen_ms),

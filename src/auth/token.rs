@@ -399,7 +399,7 @@ mod tests {
     use super::*;
     use crate::auth::wildcard_permission;
     use crate::config::TokenConfig;
-    use crate::id::ProjectId;
+    use crate::id::TenantId;
     use crate::raft::meta_sm::{self, ApplyOutcome, KeyStatus, MetaCommand};
 
     fn token_cfg() -> TokenConfig {
@@ -415,11 +415,11 @@ mod tests {
     }
 
     fn apply_key(meta: &mut meta_sm::Meta) -> ApiKey {
-        meta_sm::apply(meta, MetaCommand::CreateTenant { id: ProjectId(1) }).unwrap();
+        meta_sm::apply(meta, MetaCommand::CreateTenant { id: TenantId(1) }).unwrap();
         let ApplyOutcome::Key(key) = meta_sm::apply(
             meta,
             MetaCommand::CreateKey {
-                tenant: ProjectId(1),
+                tenant: TenantId(1),
                 name: "k".into(),
                 secret: "vector-secret-key-for-jwt-tests-only!!".into(),
                 permission: wildcard_permission(),

@@ -1,4 +1,4 @@
-//! In-process publish and subscribe. One project never sees another's channels.
+//! In-process publish and subscribe. One tenant never sees another's channels.
 
 mod conn;
 mod router;

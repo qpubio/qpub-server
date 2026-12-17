@@ -10,13 +10,13 @@ use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
 use crate::auth::Permission;
-use crate::id::{self, ProjectId, PublicId};
+use crate::id::{self, PublicId, TenantId};
 
 const SECRET_CHARSET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Tenant {
-    pub id: ProjectId,
+    pub id: TenantId,
     pub public_id: PublicId,
     pub status: String,
     pub created_at: String,
@@ -57,7 +57,7 @@ impl KeyStatus {
 pub struct ApiKey {
     pub internal_id: i64,
     pub public_id: PublicId,
-    pub tenant: ProjectId,
+    pub tenant: TenantId,
     pub name: String,
     pub secret: String,
     pub permission: Permission,
@@ -69,9 +69,9 @@ pub struct ApiKey {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Meta {
     hash_length: usize,
-    tenants: BTreeMap<ProjectId, Tenant>,
-    by_public: BTreeMap<String, ProjectId>,
-    limits: BTreeMap<ProjectId, Limits>,
+    tenants: BTreeMap<TenantId, Tenant>,
+    by_public: BTreeMap<String, TenantId>,
+    limits: BTreeMap<TenantId, Limits>,
     keys: BTreeMap<i64, ApiKey>,
     next_key_id: i64,
     revoked_jtis: BTreeSet<String>,
@@ -80,15 +80,15 @@ pub struct Meta {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum MetaCommand {
     CreateTenant {
-        id: ProjectId,
+        id: TenantId,
     },
     SetLimits {
-        id: ProjectId,
+        id: TenantId,
         inbound_per_second: i64,
         outbound_per_second: i64,
     },
     CreateKey {
-        tenant: ProjectId,
+        tenant: TenantId,
         name: String,
         secret: String,
         permission: Permission,
@@ -96,7 +96,7 @@ pub enum MetaCommand {
         expires_at: Option<String>,
     },
     UpdateKey {
-        tenant: ProjectId,
+        tenant: TenantId,
         internal_id: i64,
         name: Option<String>,
         permission: Option<Permission>,
@@ -104,11 +104,11 @@ pub enum MetaCommand {
         expires_at: Option<Option<String>>,
     },
     DeleteKey {
-        tenant: ProjectId,
+        tenant: TenantId,
         internal_id: i64,
     },
     MarkTenantDeleting {
-        id: ProjectId,
+        id: TenantId,
     },
     RevokeToken {
         jti: String,
@@ -171,7 +171,7 @@ impl Meta {
         self.tenants.len()
     }
 
-    pub fn tenant(&self, id: ProjectId) -> Option<&Tenant> {
+    pub fn tenant(&self, id: TenantId) -> Option<&Tenant> {
         self.tenants.get(&id)
     }
 
@@ -180,7 +180,7 @@ impl Meta {
         self.tenants.get(id)
     }
 
-    pub fn limits(&self, id: ProjectId) -> Option<&Limits> {
+    pub fn limits(&self, id: TenantId) -> Option<&Limits> {
         self.limits.get(&id)
     }
 
@@ -192,7 +192,7 @@ impl Meta {
         self.keys.values().find(|k| k.public_id.as_str() == public)
     }
 
-    pub fn keys_for_tenant(&self, tenant: ProjectId) -> Vec<ApiKey> {
+    pub fn keys_for_tenant(&self, tenant: TenantId) -> Vec<ApiKey> {
         self.keys
             .values()
             .filter(|k| k.tenant == tenant)
@@ -252,7 +252,7 @@ pub fn apply(meta: &mut Meta, cmd: MetaCommand) -> Result<ApplyOutcome, ApplyErr
     }
 }
 
-fn mark_tenant_deleting(meta: &mut Meta, id: ProjectId) -> Result<ApplyOutcome, ApplyError> {
+fn mark_tenant_deleting(meta: &mut Meta, id: TenantId) -> Result<ApplyOutcome, ApplyError> {
     let Some(tenant) = meta.tenants.get_mut(&id) else {
         return Err(ApplyError::UnknownTenant);
     };
@@ -260,7 +260,7 @@ fn mark_tenant_deleting(meta: &mut Meta, id: ProjectId) -> Result<ApplyOutcome, 
     Ok(ApplyOutcome::Tenant(tenant.clone()))
 }
 
-fn create_tenant(meta: &mut Meta, id: ProjectId) -> Result<ApplyOutcome, ApplyError> {
+fn create_tenant(meta: &mut Meta, id: TenantId) -> Result<ApplyOutcome, ApplyError> {
     if id.0 < 0 {
         return Err(ApplyError::InvalidTenant);
     }
@@ -269,7 +269,7 @@ fn create_tenant(meta: &mut Meta, id: ProjectId) -> Result<ApplyOutcome, ApplyEr
     }
     let tenant = Tenant {
         id,
-        public_id: id::project_public_id(id, meta.hash_length),
+        public_id: id::tenant_public_id(id, meta.hash_length),
         status: "active".to_string(),
         created_at: now_rfc3339(),
     };
@@ -281,7 +281,7 @@ fn create_tenant(meta: &mut Meta, id: ProjectId) -> Result<ApplyOutcome, ApplyEr
 
 fn set_limits(
     meta: &mut Meta,
-    id: ProjectId,
+    id: TenantId,
     inbound_per_second: i64,
     outbound_per_second: i64,
 ) -> Result<ApplyOutcome, ApplyError> {
@@ -299,7 +299,7 @@ fn set_limits(
 
 fn update_key(
     meta: &mut Meta,
-    tenant: ProjectId,
+    tenant: TenantId,
     internal_id: i64,
     name: Option<String>,
     permission: Option<Permission>,
@@ -336,7 +336,7 @@ fn update_key(
 
 fn delete_key(
     meta: &mut Meta,
-    tenant: ProjectId,
+    tenant: TenantId,
     internal_id: i64,
 ) -> Result<ApplyOutcome, ApplyError> {
     if !meta.tenants.contains_key(&tenant) {
@@ -354,7 +354,7 @@ fn delete_key(
 
 fn create_key(
     meta: &mut Meta,
-    tenant: ProjectId,
+    tenant: TenantId,
     name: String,
     secret: String,
     permission: Permission,
@@ -470,9 +470,9 @@ mod snapshot_tests {
     fn snapshot_matches_straight_apply() {
         let mut direct = Meta::new(11);
         let cmds = [
-            MetaCommand::CreateTenant { id: ProjectId(9) },
+            MetaCommand::CreateTenant { id: TenantId(9) },
             MetaCommand::SetLimits {
-                id: ProjectId(9),
+                id: TenantId(9),
                 inbound_per_second: 3,
                 outbound_per_second: 4,
             },
@@ -490,13 +490,13 @@ mod snapshot_tests {
         assert_eq!(
             restored
                 .limits
-                .get(&ProjectId(9))
+                .get(&TenantId(9))
                 .unwrap()
                 .inbound_per_second,
             3
         );
         assert_eq!(
-            replay.limits.get(&ProjectId(9)).unwrap().inbound_per_second,
+            replay.limits.get(&TenantId(9)).unwrap().inbound_per_second,
             3
         );
         let _ = Cursor::new(snap_bytes);
@@ -511,8 +511,8 @@ mod tests {
     #[test]
     fn second_create_keeps_a_single_tenant() {
         let mut meta = Meta::new(11);
-        let first = apply(&mut meta, MetaCommand::CreateTenant { id: ProjectId(42) }).unwrap();
-        let second = apply(&mut meta, MetaCommand::CreateTenant { id: ProjectId(42) }).unwrap();
+        let first = apply(&mut meta, MetaCommand::CreateTenant { id: TenantId(42) }).unwrap();
+        let second = apply(&mut meta, MetaCommand::CreateTenant { id: TenantId(42) }).unwrap();
         let ApplyOutcome::Tenant(a) = first else {
             panic!("tenant");
         };
@@ -523,31 +523,31 @@ mod tests {
         assert_eq!(a.created_at, b.created_at);
         assert_eq!(a.public_id.as_str(), id::encode_base62_fixed(42, 11));
         assert_eq!(meta.len(), 1);
-        assert!(apply(&mut meta, MetaCommand::CreateTenant { id: ProjectId(-1) },).is_err());
+        assert!(apply(&mut meta, MetaCommand::CreateTenant { id: TenantId(-1) },).is_err());
     }
 
     #[test]
-    fn project_zero_uses_the_sentinel_public_id() {
+    fn tenant_zero_uses_the_sentinel_public_id() {
         let mut meta = Meta::new(11);
         let ApplyOutcome::Tenant(tenant) =
-            apply(&mut meta, MetaCommand::CreateTenant { id: ProjectId(0) }).unwrap()
+            apply(&mut meta, MetaCommand::CreateTenant { id: TenantId(0) }).unwrap()
         else {
             panic!("tenant");
         };
         assert_eq!(tenant.public_id.as_str(), "0");
         assert_eq!(meta.len(), 1);
-        let _ = apply(&mut meta, MetaCommand::CreateTenant { id: ProjectId(0) }).unwrap();
+        let _ = apply(&mut meta, MetaCommand::CreateTenant { id: TenantId(0) }).unwrap();
         assert_eq!(meta.len(), 1);
     }
 
     #[test]
     fn create_key_stores_one_secret() {
         let mut meta = Meta::new(11);
-        apply(&mut meta, MetaCommand::CreateTenant { id: ProjectId(7) }).unwrap();
+        apply(&mut meta, MetaCommand::CreateTenant { id: TenantId(7) }).unwrap();
         let ApplyOutcome::Key(key) = apply(
             &mut meta,
             MetaCommand::CreateKey {
-                tenant: ProjectId(7),
+                tenant: TenantId(7),
                 name: " probe ".to_string(),
                 secret: generate_secret(64),
                 permission: wildcard_permission(),
@@ -569,7 +569,7 @@ mod tests {
         assert!(apply(
             &mut meta,
             MetaCommand::CreateKey {
-                tenant: ProjectId(7),
+                tenant: TenantId(7),
                 name: "   ".to_string(),
                 secret: generate_secret(64),
                 permission: wildcard_permission(),

@@ -125,7 +125,7 @@ func main() {
 	out := struct {
 		HashLength          int       `json:"hash_length"`
 		Alphabet            string    `json:"alphabet"`
-		SentinelProjectZero string    `json:"sentinel_project_zero"`
+		SentinelTenantZero string    `json:"sentinel_tenant_zero"`
 		HashOfZero          string    `json:"hash_of_zero"`
 		HashIDs             []hashRow `json:"hashids"`
 		ULIDs               []ulidRow `json:"ulids"`
@@ -133,7 +133,7 @@ func main() {
 	}{
 		HashLength:          11,
 		Alphabet:            "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
-		SentinelProjectZero: "0",
+		SentinelTenantZero: "0",
 		HashOfZero:          g.HashID(0),
 		HashIDs:             hashes,
 		ULIDs:               ulids,

@@ -175,7 +175,7 @@ mod tests {
 
         let entry = WebhookOutboxEntry {
             job_id: crate::id::UlidGenerator::new().generate(),
-            project: crate::id::ProjectId(1),
+            tenant: crate::id::TenantId(1),
             queue: "q".into(),
             payload: serde_json::json!({}),
             attempt: 1,

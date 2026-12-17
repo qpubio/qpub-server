@@ -16,11 +16,11 @@ pub async fn run_maintenance_tick(queues: &Arc<QueueService>) {
         return;
     };
     let now = now_ms();
-    for (project, name) in targets {
+    for (tenant, name) in targets {
         let _ = queues
             .store()
             .apply(QueueCommand::PurgeTerminalBatch {
-                project,
+                tenant,
                 queue: name,
                 limit: BATCH,
                 now_ms: now,

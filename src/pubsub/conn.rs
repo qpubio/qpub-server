@@ -11,7 +11,7 @@ use tokio::task::AbortHandle;
 pub const MAX_PENDING_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_PENDING_MSGS: usize = 65536;
 
-/// Index into the connection slab. Not a project id.
+/// Index into the connection slab. Not a tenant id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ConnIdx(pub u32);
 

@@ -13,7 +13,7 @@ use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
 use crate::auth::{self, Permission};
-use crate::id::{self, ProjectId};
+use crate::id::{self, TenantId};
 use crate::raft::meta_sm::{self, ApplyError, ApplyOutcome, KeyStatus, MetaCommand, MetaStore};
 use crate::raft::queue_sm::{self, ApplyError as QueueError, Job, JobStatus, QueueLifecycle};
 
@@ -151,7 +151,7 @@ struct LimitsView {
 #[derive(Serialize)]
 struct KeyView {
     id: String,
-    project_id: String,
+    tenant_id: String,
     name: String,
     secret_key: String,
     permission: Value,
@@ -204,23 +204,23 @@ async fn get_tenant(State(app): State<AppState>, Path(id): Path<String>) -> Resp
 }
 
 async fn get_limits(State(app): State<AppState>, Path(id): Path<String>) -> Response {
-    let Some(project) = resolve_project(&app.meta, &id) else {
+    let Some(tenant) = resolve_tenant(&app.meta, &id) else {
         return bad_request("invalid tenant id");
     };
     let meta = app.meta.load();
     let public_id = meta
-        .tenant(project)
+        .tenant(tenant)
         .map(|t| t.public_id.as_str().to_string())
         .unwrap_or_else(|| {
-            if project.0 == 0 {
+            if tenant.0 == 0 {
                 "0".to_string()
             } else {
-                id::project_public_id(project, app.cfg.hash_length)
+                id::tenant_public_id(tenant, app.cfg.hash_length)
                     .as_str()
                     .to_string()
             }
         });
-    let (inbound, outbound, updated_at) = match meta.limits(project) {
+    let (inbound, outbound, updated_at) = match meta.limits(tenant) {
         Some(limits) => (
             limits.inbound_per_second,
             limits.outbound_per_second,
@@ -306,7 +306,7 @@ async fn create_key(
             StatusCode::CREATED,
             Json(KeyView {
                 id: key.public_id.as_str().to_string(),
-                project_id: tenant.public_id.as_str().to_string(),
+                tenant_id: tenant.public_id.as_str().to_string(),
                 name: key.name,
                 secret_key: key.secret,
                 permission: key.permission.to_json(),
@@ -396,22 +396,22 @@ async fn list_tenants(State(app): State<AppState>, Query(q): Query<PageQuery>) -
 }
 
 async fn list_keys(State(app): State<AppState>, Path(id): Path<String>) -> Response {
-    let Some(project) = resolve_project(&app.meta, &id) else {
+    let Some(tenant) = resolve_tenant(&app.meta, &id) else {
         return bad_request("invalid tenant id");
     };
     let snap = app.meta.load();
-    let keys = snap.keys_for_tenant(project);
+    let keys = snap.keys_for_tenant(tenant);
     Json(KeyListView {
         keys: keys
             .into_iter()
             .map(|key| {
                 let tenant_public = snap
-                    .tenant(project)
+                    .tenant(tenant)
                     .map(|t| t.public_id.as_str().to_string())
                     .unwrap_or_else(|| id.clone());
                 KeyView {
                     id: key.public_id.as_str().to_string(),
-                    project_id: tenant_public,
+                    tenant_id: tenant_public,
                     name: key.name,
                     secret_key: key.secret,
                     permission: key.permission.to_json(),
@@ -479,7 +479,7 @@ async fn update_key(
     {
         Ok(ApplyOutcome::Key(key)) => Json(KeyView {
             id: key.public_id.as_str().to_string(),
-            project_id: tenant.public_id.as_str().to_string(),
+            tenant_id: tenant.public_id.as_str().to_string(),
             name: key.name,
             secret_key: key.secret,
             permission: key.permission.to_json(),
@@ -732,7 +732,7 @@ async fn list_workers(State(app): State<AppState>, Path(id): Path<String>) -> Re
                 .map(|w| {
                     json!({
                         "id": w.id.as_str(),
-                        "project_id": tenant.public_id.as_str(),
+                        "tenant_id": tenant.public_id.as_str(),
                         "name": w.name,
                         "queues": w.queues,
                         "last_seen_at": ms_to_rfc3339(w.last_seen_ms),
@@ -882,43 +882,43 @@ async fn get_stats(State(app): State<AppState>, Path(id): Path<String>) -> Respo
     .into_response()
 }
 
-fn resolve_create_id(app: &AppState, id: FlexibleId) -> Result<ProjectId, Response> {
+fn resolve_create_id(app: &AppState, id: FlexibleId) -> Result<TenantId, Response> {
     match id {
         FlexibleId::Int(n) => {
             if n < 0 {
                 Err(bad_request("invalid tenant id"))
             } else {
-                Ok(ProjectId(n))
+                Ok(TenantId(n))
             }
         }
         FlexibleId::Str(raw) => {
             if raw == "0" {
-                return Ok(ProjectId(0));
+                return Ok(TenantId(0));
             }
             let snap = app.meta.load();
             if let Some(tenant) = snap.tenant_by_public(&raw) {
                 return Ok(tenant.id);
             }
-            id::parse_project_public_id(&raw, app.cfg.hash_length)
+            id::parse_tenant_public_id(&raw, app.cfg.hash_length)
                 .map_err(|_| bad_request("invalid tenant id"))
         }
     }
 }
 
-fn resolve_project(meta: &MetaStore, raw: &str) -> Option<ProjectId> {
+fn resolve_tenant(meta: &MetaStore, raw: &str) -> Option<TenantId> {
     if raw == "0" {
-        return Some(ProjectId(0));
+        return Some(TenantId(0));
     }
     meta.load().tenant_by_public(raw).map(|t| t.id)
 }
 
 fn resolve_existing(meta: &MetaStore, raw: &str) -> Option<crate::raft::meta_sm::Tenant> {
-    let project = resolve_project(meta, raw)?;
-    meta.load().tenant(project).cloned()
+    let tenant = resolve_tenant(meta, raw)?;
+    meta.load().tenant(tenant).cloned()
 }
 
 fn missing_or_invalid(meta: &MetaStore, raw: &str) -> Response {
-    if resolve_project(meta, raw).is_some() {
+    if resolve_tenant(meta, raw).is_some() {
         not_found("tenant not found")
     } else {
         bad_request("invalid tenant id")

@@ -8,7 +8,7 @@ use slab::Slab;
 
 use crate::auth::Permission;
 use crate::ephemeral::telemetry::Telemetry;
-use crate::id::{ProjectId, Ulid, UlidGenerator};
+use crate::id::{TenantId, Ulid, UlidGenerator};
 use crate::pubsub::conn::{ConnIdx, ConnOut};
 use crate::pubsub::sublist::Sublist;
 use crate::raft::meta_sm::now_rfc3339;
@@ -23,7 +23,7 @@ pub struct PublishResult {
 }
 
 pub struct Session {
-    pub project: ProjectId,
+    pub tenant: TenantId,
     pub permission: Permission,
     pub alias: String,
     pub connection_id: Ulid,
@@ -65,7 +65,7 @@ impl Hub {
         };
         drop(conns);
         if let Some(session) = session {
-            self.sublist.remove_conn(session.project, idx);
+            self.sublist.remove_conn(session.tenant, idx);
             session.out.disconnect();
         }
     }
@@ -132,7 +132,7 @@ impl Hub {
             );
             return;
         }
-        let sub_id = self.sublist.subscribe(session.project, idx, channel);
+        let sub_id = self.sublist.subscribe(session.tenant, idx, channel);
         let _ = session
             .out
             .enqueue(protocol::subscribed(channel, sub_id.as_str()));
@@ -153,7 +153,7 @@ impl Hub {
         let Some(session) = self.session(idx) else {
             return;
         };
-        match self.sublist.unsubscribe(session.project, idx, channel) {
+        match self.sublist.unsubscribe(session.tenant, idx, channel) {
             Some(sub_id) => {
                 let _ = session
                     .out
@@ -200,7 +200,7 @@ impl Hub {
             .get("messages")
             .cloned()
             .unwrap_or(Value::Array(Vec::new()));
-        let result = self.fanout_publish(session.project, channel, &messages, inbound_bytes);
+        let result = self.fanout_publish(session.tenant, channel, &messages, inbound_bytes);
         let ack = protocol::data(
             9,
             result.message_id.as_str(),
@@ -213,7 +213,7 @@ impl Hub {
 
     pub fn fanout_publish(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
         channel: &str,
         messages: &Value,
         inbound_bytes: usize,
@@ -222,7 +222,7 @@ impl Hub {
         let timestamp = now_rfc3339();
         let payload_count = messages.as_array().map(|a| a.len()).unwrap_or(0);
         let broadcast = protocol::data(10, id.as_str(), &timestamp, channel, messages);
-        let targets = self.sublist.matches(project, channel);
+        let targets = self.sublist.matches(tenant, channel);
         let subscribers = {
             let conns = self.conns.lock().expect("conns");
             targets
@@ -230,12 +230,12 @@ impl Hub {
                 .filter_map(|target| conns.get(target.0 as usize).cloned())
                 .collect::<Vec<_>>()
         };
-        self.telemetry.record_publish(project, inbound_bytes as i64);
+        self.telemetry.record_publish(tenant, inbound_bytes as i64);
         let frame_bytes = broadcast.len() as i64;
         for subscriber in subscribers {
             match subscriber.out.enqueue(broadcast.clone()) {
-                Ok(()) => self.telemetry.record_delivery(project, frame_bytes),
-                Err(_) => self.telemetry.record_drop(project),
+                Ok(()) => self.telemetry.record_delivery(tenant, frame_bytes),
+                Err(_) => self.telemetry.record_drop(tenant),
             }
         }
         PublishResult {

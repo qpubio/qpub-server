@@ -1,9 +1,9 @@
-//! Per-project subscription trie. One mutex owns the trie and its generation cache.
+//! Per-tenant subscription trie. One mutex owns the trie and its generation cache.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use crate::id::{ProjectId, Ulid, UlidGenerator};
+use crate::id::{TenantId, Ulid, UlidGenerator};
 use crate::pubsub::conn::ConnIdx;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,14 +21,14 @@ struct Node {
 }
 
 struct Record {
-    project: ProjectId,
+    tenant: TenantId,
     conn: ConnIdx,
     pattern: String,
     id: Ulid,
 }
 
 #[derive(Default)]
-struct Project {
+struct TenantPartition {
     generation: u64,
     root: Node,
     /// Subject -> (generation, matching connections). A stale generation misses.
@@ -36,14 +36,14 @@ struct Project {
 }
 
 struct Inner {
-    projects: HashMap<ProjectId, Project>,
+    tenants: HashMap<TenantId, TenantPartition>,
     records: HashMap<u64, Record>,
-    by_conn: HashMap<(ProjectId, ConnIdx), Vec<u64>>,
+    by_conn: HashMap<(TenantId, ConnIdx), Vec<u64>>,
     next_key: u64,
     ids: UlidGenerator,
 }
 
-/// Subscription index partitioned by project.
+/// Subscription index partitioned by tenant.
 pub struct Sublist {
     inner: Mutex<Inner>,
 }
@@ -52,7 +52,7 @@ impl Sublist {
     pub fn new() -> Self {
         Self {
             inner: Mutex::new(Inner {
-                projects: HashMap::new(),
+                tenants: HashMap::new(),
                 records: HashMap::new(),
                 by_conn: HashMap::new(),
                 next_key: 1,
@@ -61,12 +61,12 @@ impl Sublist {
         }
     }
 
-    pub fn subscribe(&self, project: ProjectId, conn: ConnIdx, pattern: &str) -> Ulid {
+    pub fn subscribe(&self, tenant: TenantId, conn: ConnIdx, pattern: &str) -> Ulid {
         let mut inner = self.inner.lock().expect("sublist");
         if let Some(existing) =
-            project_state_find(&inner.records, &inner.by_conn, project, conn, pattern)
+            tenant_partition_find(&inner.records, &inner.by_conn, tenant, conn, pattern)
         {
-            if let Some(state) = inner.projects.get_mut(&project) {
+            if let Some(state) = inner.tenants.get_mut(&tenant) {
                 state.generation = state.generation.saturating_add(1);
             }
             return existing;
@@ -75,7 +75,7 @@ impl Sublist {
         inner.next_key += 1;
         let id = inner.ids.generate();
         {
-            let state = inner.projects.entry(project).or_default();
+            let state = inner.tenants.entry(tenant).or_default();
             insert(
                 &mut state.root,
                 &split(pattern),
@@ -83,11 +83,11 @@ impl Sublist {
             );
             state.generation = state.generation.saturating_add(1);
         }
-        inner.by_conn.entry((project, conn)).or_default().push(key);
+        inner.by_conn.entry((tenant, conn)).or_default().push(key);
         inner.records.insert(
             key,
             Record {
-                project,
+                tenant,
                 conn,
                 pattern: pattern.to_string(),
                 id: id.clone(),
@@ -96,10 +96,10 @@ impl Sublist {
         id
     }
 
-    pub fn unsubscribe(&self, project: ProjectId, conn: ConnIdx, pattern: &str) -> Option<Ulid> {
+    pub fn unsubscribe(&self, tenant: TenantId, conn: ConnIdx, pattern: &str) -> Option<Ulid> {
         let mut inner = self.inner.lock().expect("sublist");
         let key = {
-            let keys = inner.by_conn.get(&(project, conn))?;
+            let keys = inner.by_conn.get(&(tenant, conn))?;
             keys.iter().copied().find(|key| {
                 inner
                     .records
@@ -110,52 +110,52 @@ impl Sublist {
         Some(remove_key(&mut inner, key))
     }
 
-    pub fn remove_conn(&self, project: ProjectId, conn: ConnIdx) {
+    pub fn remove_conn(&self, tenant: TenantId, conn: ConnIdx) {
         let mut inner = self.inner.lock().expect("sublist");
-        let keys = inner.by_conn.remove(&(project, conn)).unwrap_or_default();
+        let keys = inner.by_conn.remove(&(tenant, conn)).unwrap_or_default();
         for key in keys {
             remove_key(&mut inner, key);
         }
     }
 
-    pub fn matches(&self, project: ProjectId, subject: &str) -> Vec<ConnIdx> {
+    pub fn matches(&self, tenant: TenantId, subject: &str) -> Vec<ConnIdx> {
         let mut inner = self.inner.lock().expect("sublist");
-        let Some(project_state) = inner.projects.get_mut(&project) else {
+        let Some(tenant_partition) = inner.tenants.get_mut(&tenant) else {
             return Vec::new();
         };
-        if let Some((gen, hits)) = project_state.cache.get(subject) {
-            if *gen == project_state.generation {
+        if let Some((gen, hits)) = tenant_partition.cache.get(subject) {
+            if *gen == tenant_partition.generation {
                 return hits.clone();
             }
         }
         let mut hits = Vec::new();
-        walk(&project_state.root, &split(subject), &mut hits);
-        let gen = project_state.generation;
-        project_state
+        walk(&tenant_partition.root, &split(subject), &mut hits);
+        let gen = tenant_partition.generation;
+        tenant_partition
             .cache
             .insert(subject.to_string(), (gen, hits.clone()));
         hits
     }
 
     #[allow(dead_code)] // unit tests assert the generation bump
-    pub fn generation(&self, project: ProjectId) -> u64 {
+    pub fn generation(&self, tenant: TenantId) -> u64 {
         self.inner
             .lock()
             .expect("sublist")
-            .projects
-            .get(&project)
+            .tenants
+            .get(&tenant)
             .map(|p| p.generation)
             .unwrap_or(0)
     }
 
     /// Generation stamped on the cached match for `subject`, if any.
     #[allow(dead_code)] // unit tests read the stale cache stamp
-    pub fn cache_generation(&self, project: ProjectId, subject: &str) -> Option<u64> {
+    pub fn cache_generation(&self, tenant: TenantId, subject: &str) -> Option<u64> {
         self.inner
             .lock()
             .expect("sublist")
-            .projects
-            .get(&project)?
+            .tenants
+            .get(&tenant)?
             .cache
             .get(subject)
             .map(|(gen, _)| *gen)
@@ -168,14 +168,14 @@ impl Default for Sublist {
     }
 }
 
-fn project_state_find(
+fn tenant_partition_find(
     records: &HashMap<u64, Record>,
-    by_conn: &HashMap<(ProjectId, ConnIdx), Vec<u64>>,
-    project: ProjectId,
+    by_conn: &HashMap<(TenantId, ConnIdx), Vec<u64>>,
+    tenant: TenantId,
     conn: ConnIdx,
     pattern: &str,
 ) -> Option<Ulid> {
-    let keys = by_conn.get(&(project, conn))?;
+    let keys = by_conn.get(&(tenant, conn))?;
     keys.iter().find_map(|key| {
         let rec = records.get(key)?;
         (rec.pattern == pattern).then(|| rec.id.clone())
@@ -184,12 +184,12 @@ fn project_state_find(
 
 fn remove_key(inner: &mut Inner, key: u64) -> Ulid {
     let rec = inner.records.remove(&key).expect("record");
-    if let Some(keys) = inner.by_conn.get_mut(&(rec.project, rec.conn)) {
+    if let Some(keys) = inner.by_conn.get_mut(&(rec.tenant, rec.conn)) {
         keys.retain(|k| *k != key);
     }
-    if let Some(project_state) = inner.projects.get_mut(&rec.project) {
-        detach(&mut project_state.root, &split(&rec.pattern), key);
-        project_state.generation = project_state.generation.saturating_add(1);
+    if let Some(tenant_partition) = inner.tenants.get_mut(&rec.tenant) {
+        detach(&mut tenant_partition.root, &split(&rec.pattern), key);
+        tenant_partition.generation = tenant_partition.generation.saturating_add(1);
     }
     rec.id
 }
@@ -278,10 +278,10 @@ mod tests {
     }
 
     #[test]
-    fn exact_star_greater_and_project_isolation() {
+    fn exact_star_greater_and_tenant_isolation() {
         let list = Sublist::new();
-        let a = ProjectId(1);
-        let b = ProjectId(2);
+        let a = TenantId(1);
+        let b = TenantId(2);
         list.subscribe(a, idx(1), "foo.bar");
         list.subscribe(a, idx(2), "foo.*");
         list.subscribe(a, idx(3), "foo.>");
@@ -305,22 +305,22 @@ mod tests {
     #[test]
     fn generation_bumps_and_stale_cache_misses() {
         let list = Sublist::new();
-        let project = ProjectId(4);
-        assert_eq!(list.generation(project), 0);
-        list.subscribe(project, idx(1), "news");
-        assert_eq!(list.generation(project), 1);
-        assert_eq!(list.matches(project, "news"), vec![idx(1)]);
-        let stamped = list.cache_generation(project, "news").unwrap();
+        let tenant = TenantId(4);
+        assert_eq!(list.generation(tenant), 0);
+        list.subscribe(tenant, idx(1), "news");
+        assert_eq!(list.generation(tenant), 1);
+        assert_eq!(list.matches(tenant, "news"), vec![idx(1)]);
+        let stamped = list.cache_generation(tenant, "news").unwrap();
         assert_eq!(stamped, 1);
 
-        let removed = list.unsubscribe(project, idx(1), "news").unwrap();
+        let removed = list.unsubscribe(tenant, idx(1), "news").unwrap();
         assert!(!removed.as_str().is_empty());
-        assert!(list.generation(project) > stamped);
-        assert_eq!(list.cache_generation(project, "news"), Some(stamped));
-        assert!(list.matches(project, "news").is_empty());
+        assert!(list.generation(tenant) > stamped);
+        assert_eq!(list.cache_generation(tenant, "news"), Some(stamped));
+        assert!(list.matches(tenant, "news").is_empty());
         assert_eq!(
-            list.cache_generation(project, "news"),
-            Some(list.generation(project))
+            list.cache_generation(tenant, "news"),
+            Some(list.generation(tenant))
         );
     }
 }

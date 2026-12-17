@@ -6,23 +6,23 @@ use std::sync::Arc;
 
 use tokio::sync::Notify;
 
-use crate::id::ProjectId;
+use crate::id::TenantId;
 
 #[derive(Clone, Debug, Eq)]
 pub struct WaitKey {
-    pub project: ProjectId,
+    pub tenant: TenantId,
     pub queue: String,
 }
 
 impl PartialEq for WaitKey {
     fn eq(&self, other: &Self) -> bool {
-        self.project == other.project && self.queue == other.queue
+        self.tenant == other.tenant && self.queue == other.queue
     }
 }
 
 impl Hash for WaitKey {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.project.hash(state);
+        self.tenant.hash(state);
         self.queue.hash(state);
     }
 }

@@ -17,7 +17,7 @@ use tokio::sync::watch;
 
 use crate::api::protocol;
 use crate::auth::{self, token, Permission};
-use crate::id::{self, ProjectId};
+use crate::id::{self, TenantId};
 use crate::pubsub::{ConnIdx, ConnOut, Outbound, Session};
 
 use super::{health, AppState};
@@ -37,7 +37,7 @@ struct WsQuery {
 }
 
 struct Authed {
-    project: ProjectId,
+    tenant: TenantId,
     permission: Permission,
     alias: String,
 }
@@ -97,7 +97,7 @@ fn authenticate(app: &AppState, headers: &HeaderMap, query: &WsQuery) -> Result<
             verified.alias
         };
         return Ok(Authed {
-            project: key.tenant,
+            tenant: key.tenant,
             permission,
             alias,
         });
@@ -123,7 +123,7 @@ fn resolve_api_key(
         return Err(unauthorized());
     }
     Ok(Authed {
-        project: key.tenant,
+        tenant: key.tenant,
         permission: key.permission.clone(),
         alias: alias.unwrap_or_default(),
     })
@@ -140,7 +140,7 @@ fn unauthorized() -> Response {
 async fn handle(socket: WebSocket, app: AppState, authed: Authed) {
     let out = ConnOut::new();
     let session = Arc::new(Session {
-        project: authed.project,
+        tenant: authed.tenant,
         permission: authed.permission,
         alias: authed.alias,
         connection_id: app.hub.next_id(),

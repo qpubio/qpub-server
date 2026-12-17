@@ -1,6 +1,6 @@
 //! Public ids and ULIDs, matching `internal/shared/id`.
 //!
-//! The hash salt is unused. Project 0's public id is the sentinel `"0"`, not the
+//! The hash salt is unused. Tenant 0's public id is the sentinel `"0"`, not the
 //! 11-character encoding of zero.
 
 use std::fmt;
@@ -16,9 +16,9 @@ const ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqr
 /// Internal tenant id. Not a connection index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct ProjectId(pub i64);
+pub struct TenantId(pub i64);
 
-/// 11-character public id, or the sentinel `"0"` for project 0.
+/// 11-character public id, or the sentinel `"0"` for tenant 0.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PublicId(String);
@@ -90,8 +90,8 @@ impl fmt::Display for Ulid {
     }
 }
 
-/// Public id for a project. Zero is the sentinel `"0"`.
-pub fn project_public_id(id: ProjectId, length: usize) -> PublicId {
+/// Public id for a tenant. Zero is the sentinel `"0"`.
+pub fn tenant_public_id(id: TenantId, length: usize) -> PublicId {
     if id.0 == 0 {
         PublicId("0".to_string())
     } else {
@@ -135,12 +135,12 @@ pub fn parse_hash_id(hash: &str, length: usize) -> Result<i64, IdError> {
     decode_base62(hash)
 }
 
-/// `"0"` is project 0. Any other value is a fixed-length hash.
-pub fn parse_project_public_id(hash: &str, length: usize) -> Result<ProjectId, IdError> {
+/// `"0"` is tenant 0. Any other value is a fixed-length hash.
+pub fn parse_tenant_public_id(hash: &str, length: usize) -> Result<TenantId, IdError> {
     if hash == "0" {
-        return Ok(ProjectId(0));
+        return Ok(TenantId(0));
     }
-    Ok(ProjectId(parse_hash_id(hash, length)?))
+    Ok(TenantId(parse_hash_id(hash, length)?))
 }
 
 fn decode_base62(encoded: &str) -> Result<i64, IdError> {
@@ -225,7 +225,7 @@ mod tests {
     #[derive(Deserialize)]
     struct Vectors {
         hash_length: usize,
-        sentinel_project_zero: String,
+        sentinel_tenant_zero: String,
         hash_of_zero: String,
         hashids: Vec<HashRow>,
         ulids: Vec<UlidRow>,
@@ -250,11 +250,11 @@ mod tests {
     #[test]
     fn matches_go_vectors() {
         let v = vectors();
-        assert_eq!(v.sentinel_project_zero, "0");
-        assert_ne!(v.sentinel_project_zero, v.hash_of_zero);
+        assert_eq!(v.sentinel_tenant_zero, "0");
+        assert_ne!(v.sentinel_tenant_zero, v.hash_of_zero);
         assert_eq!(
-            project_public_id(ProjectId(0), v.hash_length).as_str(),
-            v.sentinel_project_zero
+            tenant_public_id(TenantId(0), v.hash_length).as_str(),
+            v.sentinel_tenant_zero
         );
         assert_eq!(encode_base62_fixed(0, v.hash_length), v.hash_of_zero);
 
@@ -289,13 +289,13 @@ mod tests {
         let v = vectors();
         assert!(parse_hash_id("0", v.hash_length).is_err());
         assert_eq!(
-            parse_project_public_id("0", v.hash_length).unwrap(),
-            ProjectId(0)
+            parse_tenant_public_id("0", v.hash_length).unwrap(),
+            TenantId(0)
         );
         let hashed = encode_base62_fixed(1001, v.hash_length);
         assert_eq!(
-            parse_project_public_id(&hashed, v.hash_length).unwrap(),
-            ProjectId(1001)
+            parse_tenant_public_id(&hashed, v.hash_length).unwrap(),
+            TenantId(1001)
         );
     }
 

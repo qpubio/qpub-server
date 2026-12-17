@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::Mutex;
 
-use crate::id::{ProjectId, Ulid, UlidGenerator};
+use crate::id::{TenantId, Ulid, UlidGenerator};
 use crate::mesh::wheel::{TimingWheel, WheelTimer};
 use crate::raft::queue_sm::{
     self, ApplyError, ApplyOutcome, Job, JobCounts, QueueCommand, QueueConfig, QueueStore,
@@ -128,7 +128,7 @@ impl QueueService {
     async fn after_apply(&self, fx: &queue_sm::ApplySideEffect) {
         for key in &fx.wake {
             self.waiters.lock().await.wake(&WaitKey {
-                project: key.project,
+                tenant: key.tenant,
                 queue: key.name.clone(),
             });
         }
@@ -152,13 +152,13 @@ impl QueueService {
 
     pub async fn ensure_queue(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
         name: &str,
     ) -> Result<QueueConfig, ApplyError> {
         let (outcome, fx) = self
             .store
             .apply(QueueCommand::EnsureQueue {
-                project,
+                tenant,
                 name: name.to_string(),
             })
             .await?;
@@ -171,7 +171,7 @@ impl QueueService {
 
     pub async fn enqueue(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
         queue: &str,
         payload: serde_json::Value,
     ) -> Result<Job, ApplyError> {
@@ -179,7 +179,7 @@ impl QueueService {
         let (outcome, fx) = self
             .store
             .apply(QueueCommand::Enqueue {
-                project,
+                tenant,
                 queue: queue.to_string(),
                 job_id,
                 payload,
@@ -196,7 +196,7 @@ impl QueueService {
 
     pub async fn pull(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
         queue: &str,
         worker_id: &str,
         batch: usize,
@@ -207,7 +207,7 @@ impl QueueService {
             let (outcome, fx) = self
                 .store
                 .apply(QueueCommand::Claim {
-                    project,
+                    tenant,
                     queue: queue.to_string(),
                     worker_id: worker_id.to_string(),
                     batch,
@@ -248,7 +248,7 @@ impl QueueService {
                 return Ok(Vec::new());
             }
             let key = WaitKey {
-                project,
+                tenant,
                 queue: queue.to_string(),
             };
             {
@@ -272,7 +272,7 @@ impl QueueService {
 
     pub async fn ack(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
         queue: &str,
         job_id: Ulid,
         worker_id: &str,
@@ -290,7 +290,7 @@ impl QueueService {
         let (outcome, fx) = self
             .store
             .apply(QueueCommand::Ack {
-                project,
+                tenant,
                 queue: queue.to_string(),
                 job_id,
                 worker_id: worker_id.to_string(),
@@ -306,15 +306,11 @@ impl QueueService {
         }
     }
 
-    pub async fn job_counts(
-        &self,
-        project: ProjectId,
-        queue: &str,
-    ) -> Result<JobCounts, ApplyError> {
+    pub async fn job_counts(&self, tenant: TenantId, queue: &str) -> Result<JobCounts, ApplyError> {
         let (outcome, _fx) = self
             .store
             .apply(QueueCommand::GetCounts {
-                project,
+                tenant,
                 queue: queue.to_string(),
             })
             .await?;
@@ -334,7 +330,7 @@ impl QueueService {
 
     pub async fn upsert_queue(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
         name: &str,
         max_attempts: Option<i32>,
         webhook_url: Option<String>,
@@ -343,7 +339,7 @@ impl QueueService {
         let (outcome, fx) = self
             .store
             .apply(QueueCommand::UpsertQueue {
-                project,
+                tenant,
                 name: name.to_string(),
                 max_attempts,
                 webhook_url,
@@ -359,7 +355,7 @@ impl QueueService {
 
     pub async fn nack(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
         queue: &str,
         job_id: Ulid,
         worker_id: &str,
@@ -378,7 +374,7 @@ impl QueueService {
         let (outcome, fx) = self
             .store
             .apply(QueueCommand::Nack {
-                project,
+                tenant,
                 queue: queue.to_string(),
                 job_id: job_id.clone(),
                 worker_id: worker_id.to_string(),
@@ -401,14 +397,14 @@ impl QueueService {
 
     pub async fn cancel(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
         queue: &str,
         job_id: Ulid,
     ) -> Result<Job, ApplyError> {
         let (outcome, fx) = self
             .store
             .apply(QueueCommand::Cancel {
-                project,
+                tenant,
                 queue: queue.to_string(),
                 job_id,
                 now_ms: now_ms(),
@@ -423,14 +419,14 @@ impl QueueService {
 
     pub async fn retry_job(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
         queue: &str,
         job_id: Ulid,
     ) -> Result<Job, ApplyError> {
         let (outcome, fx) = self
             .store
             .apply(QueueCommand::RetryFromControl {
-                project,
+                tenant,
                 queue: queue.to_string(),
                 job_id,
                 now_ms: now_ms(),
@@ -445,14 +441,14 @@ impl QueueService {
 
     pub async fn get_job(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
         queue: &str,
         job_id: Ulid,
     ) -> Result<Job, ApplyError> {
         let (outcome, _) = self
             .store
             .apply(QueueCommand::GetJob {
-                project,
+                tenant,
                 queue: queue.to_string(),
                 job_id,
             })
@@ -465,7 +461,7 @@ impl QueueService {
 
     pub async fn list_jobs(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
         queue: &str,
         status: Option<queue_sm::JobStatus>,
         limit: usize,
@@ -474,7 +470,7 @@ impl QueueService {
         let (outcome, _) = self
             .store
             .apply(QueueCommand::ListJobs {
-                project,
+                tenant,
                 queue: queue.to_string(),
                 status,
                 limit,
@@ -489,14 +485,14 @@ impl QueueService {
 
     pub async fn delete_queue(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
         name: &str,
         force: bool,
     ) -> Result<bool, ApplyError> {
         let (outcome, fx) = self
             .store
             .apply(QueueCommand::DeleteQueue {
-                project,
+                tenant,
                 name: name.to_string(),
                 force,
                 now_ms: now_ms(),
@@ -511,7 +507,7 @@ impl QueueService {
 
     pub async fn register_worker(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
         name: &str,
         queues: Vec<String>,
     ) -> Result<queue_sm::WorkerRecord, ApplyError> {
@@ -519,7 +515,7 @@ impl QueueService {
         let (outcome, _) = self
             .store
             .apply(QueueCommand::RegisterWorker {
-                project,
+                tenant,
                 worker_id,
                 name: name.to_string(),
                 queues,
@@ -534,13 +530,13 @@ impl QueueService {
 
     pub async fn heartbeat_worker(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
         worker_id: Ulid,
     ) -> Result<queue_sm::WorkerRecord, ApplyError> {
         let (outcome, _) = self
             .store
             .apply(QueueCommand::HeartbeatWorker {
-                project,
+                tenant,
                 worker_id,
                 now_ms: now_ms(),
             })
@@ -553,11 +549,11 @@ impl QueueService {
 
     pub async fn list_workers(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
     ) -> Result<Vec<queue_sm::WorkerRecord>, ApplyError> {
         let (outcome, _) = self
             .store
-            .apply(QueueCommand::ListWorkers { project })
+            .apply(QueueCommand::ListWorkers { tenant })
             .await?;
         match outcome {
             ApplyOutcome::Workers(w) => Ok(w),
@@ -567,11 +563,11 @@ impl QueueService {
 
     pub async fn list_queues(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
     ) -> Result<Vec<(QueueConfig, JobCounts, String)>, ApplyError> {
         let (outcome, _) = self
             .store
-            .apply(QueueCommand::ListQueues { project })
+            .apply(QueueCommand::ListQueues { tenant })
             .await?;
         match outcome {
             ApplyOutcome::Queues(q) => Ok(q),
@@ -581,13 +577,13 @@ impl QueueService {
 
     pub async fn get_queue_summary(
         &self,
-        project: ProjectId,
+        tenant: TenantId,
         name: &str,
     ) -> Result<(QueueConfig, JobCounts), ApplyError> {
         let (outcome, _) = self
             .store
             .apply(QueueCommand::GetQueueSummary {
-                project,
+                tenant,
                 name: name.to_string(),
             })
             .await?;

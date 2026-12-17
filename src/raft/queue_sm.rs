@@ -8,14 +8,14 @@ use serde::{Deserialize, Serialize};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
-use crate::id::{ProjectId, Ulid};
+use crate::id::{TenantId, Ulid};
 
 pub const DEFAULT_VISIBILITY_MS: u64 = 30_000;
 pub const DEFAULT_MAX_ATTEMPTS: i32 = 25;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct QueueKey {
-    pub project: ProjectId,
+    pub tenant: TenantId,
     pub name: String,
 }
 
@@ -80,7 +80,7 @@ impl Default for QueueConfig {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Job {
     pub id: Ulid,
-    pub project: ProjectId,
+    pub tenant: TenantId,
     pub queue: String,
     pub status: JobStatus,
     pub payload: serde_json::Value,
@@ -101,7 +101,7 @@ pub struct Job {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WebhookOutboxEntry {
     pub job_id: Ulid,
-    pub project: ProjectId,
+    pub tenant: TenantId,
     pub queue: String,
     pub payload: serde_json::Value,
     pub attempt: i32,
@@ -112,7 +112,7 @@ pub struct WebhookOutboxEntry {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorkerRecord {
     pub id: Ulid,
-    pub project: ProjectId,
+    pub tenant: TenantId,
     pub name: String,
     pub queues: Vec<String>,
     pub last_seen_ms: u64,
@@ -123,11 +123,11 @@ pub struct WorkerRecord {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum QueueCommand {
     EnsureQueue {
-        project: ProjectId,
+        tenant: TenantId,
         name: String,
     },
     Enqueue {
-        project: ProjectId,
+        tenant: TenantId,
         queue: String,
         job_id: Ulid,
         payload: serde_json::Value,
@@ -135,14 +135,14 @@ pub enum QueueCommand {
         now_ms: u64,
     },
     Claim {
-        project: ProjectId,
+        tenant: TenantId,
         queue: String,
         worker_id: String,
         batch: usize,
         now_ms: u64,
     },
     Ack {
-        project: ProjectId,
+        tenant: TenantId,
         queue: String,
         job_id: Ulid,
         worker_id: String,
@@ -160,11 +160,11 @@ pub enum QueueCommand {
         now_ms: u64,
     },
     GetCounts {
-        project: ProjectId,
+        tenant: TenantId,
         queue: String,
     },
     UpsertQueue {
-        project: ProjectId,
+        tenant: TenantId,
         name: String,
         max_attempts: Option<i32>,
         webhook_url: Option<String>,
@@ -175,7 +175,7 @@ pub enum QueueCommand {
     },
     ListWebhookOutbox,
     Nack {
-        project: ProjectId,
+        tenant: TenantId,
         queue: String,
         job_id: Ulid,
         worker_id: String,
@@ -185,61 +185,61 @@ pub enum QueueCommand {
         now_ms: u64,
     },
     Cancel {
-        project: ProjectId,
+        tenant: TenantId,
         queue: String,
         job_id: Ulid,
         now_ms: u64,
     },
     RetryFromControl {
-        project: ProjectId,
+        tenant: TenantId,
         queue: String,
         job_id: Ulid,
         now_ms: u64,
     },
     GetJob {
-        project: ProjectId,
+        tenant: TenantId,
         queue: String,
         job_id: Ulid,
     },
     ListJobs {
-        project: ProjectId,
+        tenant: TenantId,
         queue: String,
         status: Option<JobStatus>,
         limit: usize,
         offset: usize,
     },
     DeleteQueue {
-        project: ProjectId,
+        tenant: TenantId,
         name: String,
         force: bool,
         now_ms: u64,
     },
     PurgeTerminalBatch {
-        project: ProjectId,
+        tenant: TenantId,
         queue: String,
         limit: usize,
         now_ms: u64,
     },
     RegisterWorker {
-        project: ProjectId,
+        tenant: TenantId,
         worker_id: Ulid,
         name: String,
         queues: Vec<String>,
         now_ms: u64,
     },
     HeartbeatWorker {
-        project: ProjectId,
+        tenant: TenantId,
         worker_id: Ulid,
         now_ms: u64,
     },
     ListWorkers {
-        project: ProjectId,
+        tenant: TenantId,
     },
     ListQueues {
-        project: ProjectId,
+        tenant: TenantId,
     },
     GetQueueSummary {
-        project: ProjectId,
+        tenant: TenantId,
         name: String,
     },
     ListDeletingQueues,
@@ -290,7 +290,7 @@ pub enum ApplyOutcome {
         removed: usize,
         jobs_remaining: usize,
     },
-    DeletingQueues(Vec<(ProjectId, String)>),
+    DeletingQueues(Vec<(TenantId, String)>),
     WebhookOutbox(Vec<WebhookOutboxEntry>),
 }
 
@@ -338,8 +338,8 @@ pub fn apply(
 ) -> Result<(ApplyOutcome, ApplySideEffect), ApplyError> {
     let mut fx = ApplySideEffect::default();
     let outcome = match cmd {
-        QueueCommand::EnsureQueue { project, name } => {
-            let key = QueueKey { project, name };
+        QueueCommand::EnsureQueue { tenant, name } => {
+            let key = QueueKey { tenant, name };
             let entry = state.queues.entry(key).or_insert_with(|| {
                 let mut cfg = QueueConfig::default();
                 touch(&mut cfg);
@@ -348,7 +348,7 @@ pub fn apply(
             ApplyOutcome::Queue(entry.clone())
         }
         QueueCommand::Enqueue {
-            project,
+            tenant,
             queue,
             job_id,
             payload,
@@ -356,7 +356,7 @@ pub fn apply(
             now_ms,
         } => {
             let key = QueueKey {
-                project,
+                tenant,
                 name: queue.clone(),
             };
             ensure_queue(state, &key);
@@ -368,7 +368,7 @@ pub fn apply(
             };
             let job = Job {
                 id: job_id,
-                project,
+                tenant,
                 queue,
                 status,
                 payload,
@@ -392,14 +392,14 @@ pub fn apply(
             ApplyOutcome::Enqueued(job)
         }
         QueueCommand::Claim {
-            project,
+            tenant,
             queue,
             worker_id,
             batch,
             now_ms,
         } => {
             let key = QueueKey {
-                project,
+                tenant,
                 name: queue.clone(),
             };
             ensure_queue(state, &key);
@@ -453,7 +453,7 @@ pub fn apply(
             ApplyOutcome::Claimed(claimed)
         }
         QueueCommand::Ack {
-            project,
+            tenant,
             queue,
             job_id,
             worker_id,
@@ -462,14 +462,14 @@ pub fn apply(
             now_ms,
         } => {
             let key = QueueKey {
-                project,
+                tenant,
                 name: queue,
             };
             {
                 let Some(job) = state.jobs.get(&job_id) else {
                     return Err(ApplyError::JobNotFound);
                 };
-                if job.project != key.project || job.queue != key.name {
+                if job.tenant != key.tenant || job.queue != key.name {
                     return Err(ApplyError::JobNotFound);
                 }
                 if job.status != JobStatus::Running {
@@ -497,7 +497,7 @@ pub fn apply(
                         snapshot.id.clone(),
                         WebhookOutboxEntry {
                             job_id: snapshot.id.clone(),
-                            project: snapshot.project,
+                            tenant: snapshot.tenant,
                             queue: snapshot.queue.clone(),
                             payload: snapshot.payload.clone(),
                             attempt: snapshot.attempt,
@@ -523,7 +523,7 @@ pub fn apply(
                     return Err(ApplyError::InvalidTransition);
                 }
                 QueueKey {
-                    project: job.project,
+                    tenant: job.tenant,
                     name: job.queue.clone(),
                 }
             };
@@ -538,23 +538,23 @@ pub fn apply(
             fx.wake.push(key);
             ApplyOutcome::Ack
         }
-        QueueCommand::GetCounts { project, queue } => {
+        QueueCommand::GetCounts { tenant, queue } => {
             let key = QueueKey {
-                project,
+                tenant,
                 name: queue,
             };
             ensure_queue(state, &key);
             ApplyOutcome::Counts(state.counts(&key))
         }
         QueueCommand::UpsertQueue {
-            project,
+            tenant,
             name,
             max_attempts,
             webhook_url,
             webhook_secret,
         } => {
             let key = QueueKey {
-                project,
+                tenant,
                 name: name.clone(),
             };
             ensure_queue(state, &key);
@@ -585,7 +585,7 @@ pub fn apply(
             ApplyOutcome::WebhookOutbox(entries)
         }
         QueueCommand::Nack {
-            project,
+            tenant,
             queue,
             job_id,
             worker_id,
@@ -595,7 +595,7 @@ pub fn apply(
             now_ms,
         } => {
             let key = QueueKey {
-                project,
+                tenant,
                 name: queue.clone(),
             };
             assert_queue_active(state, &key)?;
@@ -603,7 +603,7 @@ pub fn apply(
                 let Some(job) = state.jobs.get(&job_id) else {
                     return Err(ApplyError::JobNotFound);
                 };
-                if job.project != key.project || job.queue != key.name {
+                if job.tenant != key.tenant || job.queue != key.name {
                     return Err(ApplyError::JobNotFound);
                 }
                 if job.status != JobStatus::Running {
@@ -650,19 +650,19 @@ pub fn apply(
             ApplyOutcome::Nacked
         }
         QueueCommand::Cancel {
-            project,
+            tenant,
             queue,
             job_id,
             now_ms,
         } => {
             let key = QueueKey {
-                project,
+                tenant,
                 name: queue.clone(),
             };
             let Some(job) = state.jobs.get(&job_id).cloned() else {
                 return Err(ApplyError::JobNotFound);
             };
-            if job.project != key.project || job.queue != key.name {
+            if job.tenant != key.tenant || job.queue != key.name {
                 return Err(ApplyError::JobNotFound);
             }
             match job.status {
@@ -690,19 +690,19 @@ pub fn apply(
             ApplyOutcome::Cancelled(out)
         }
         QueueCommand::RetryFromControl {
-            project,
+            tenant,
             queue,
             job_id,
             now_ms,
         } => {
             let key = QueueKey {
-                project,
+                tenant,
                 name: queue.clone(),
             };
             let Some(job) = state.jobs.get(&job_id) else {
                 return Err(ApplyError::JobNotFound);
             };
-            if job.project != key.project || job.queue != key.name {
+            if job.tenant != key.tenant || job.queue != key.name {
                 return Err(ApplyError::JobNotFound);
             }
             if job.status != JobStatus::Failed && job.status != JobStatus::Dlq {
@@ -724,33 +724,33 @@ pub fn apply(
             ApplyOutcome::Retried(snapshot)
         }
         QueueCommand::GetJob {
-            project,
+            tenant,
             queue,
             job_id,
         } => {
             let Some(job) = state.jobs.get(&job_id) else {
                 return Err(ApplyError::JobNotFound);
             };
-            if job.project != project || job.queue != queue {
+            if job.tenant != tenant || job.queue != queue {
                 return Err(ApplyError::JobNotFound);
             }
             ApplyOutcome::Job(job.clone())
         }
         QueueCommand::ListJobs {
-            project,
+            tenant,
             queue,
             status,
             limit,
             offset,
         } => {
             let key = QueueKey {
-                project,
+                tenant,
                 name: queue.clone(),
             };
             let mut jobs: Vec<Job> = state
                 .jobs
                 .values()
-                .filter(|j| j.project == key.project && j.queue == key.name)
+                .filter(|j| j.tenant == key.tenant && j.queue == key.name)
                 .filter(|j| status.is_none() || Some(j.status) == status)
                 .cloned()
                 .collect();
@@ -763,13 +763,13 @@ pub fn apply(
             ApplyOutcome::Jobs(slice)
         }
         QueueCommand::DeleteQueue {
-            project,
+            tenant,
             name,
             force,
             now_ms,
         } => {
             let key = QueueKey {
-                project,
+                tenant,
                 name: name.clone(),
             };
             let Some(q) = state.queues.get(&key).cloned() else {
@@ -799,13 +799,13 @@ pub fn apply(
             }
         }
         QueueCommand::PurgeTerminalBatch {
-            project,
+            tenant,
             queue,
             limit,
             now_ms: _,
         } => {
             let key = QueueKey {
-                project,
+                tenant,
                 name: queue.clone(),
             };
             let mut removed = 0usize;
@@ -818,7 +818,7 @@ pub fn apply(
             let ids: Vec<Ulid> = state
                 .jobs
                 .values()
-                .filter(|j| j.project == key.project && j.queue == key.name)
+                .filter(|j| j.tenant == key.tenant && j.queue == key.name)
                 .filter(|j| terminal.contains(&j.status))
                 .take(limit)
                 .map(|j| j.id.clone())
@@ -846,7 +846,7 @@ pub fn apply(
             }
         }
         QueueCommand::RegisterWorker {
-            project,
+            tenant,
             worker_id,
             name,
             queues,
@@ -855,7 +855,7 @@ pub fn apply(
             let now = ms_to_rfc3339(now_ms);
             let rec = WorkerRecord {
                 id: worker_id.clone(),
-                project,
+                tenant,
                 name,
                 queues,
                 last_seen_ms: now_ms,
@@ -866,41 +866,41 @@ pub fn apply(
             ApplyOutcome::Workers(vec![rec])
         }
         QueueCommand::HeartbeatWorker {
-            project,
+            tenant,
             worker_id,
             now_ms,
         } => {
             let Some(w) = state.workers.get_mut(&worker_id) else {
                 return Err(ApplyError::JobNotFound);
             };
-            if w.project != project {
+            if w.tenant != tenant {
                 return Err(ApplyError::JobNotFound);
             }
             w.last_seen_ms = now_ms;
             w.updated_at = ms_to_rfc3339(now_ms);
             ApplyOutcome::Workers(vec![w.clone()])
         }
-        QueueCommand::ListWorkers { project } => {
+        QueueCommand::ListWorkers { tenant } => {
             let workers: Vec<WorkerRecord> = state
                 .workers
                 .values()
-                .filter(|w| w.project == project)
+                .filter(|w| w.tenant == tenant)
                 .cloned()
                 .collect();
             ApplyOutcome::Workers(workers)
         }
-        QueueCommand::ListQueues { project } => {
+        QueueCommand::ListQueues { tenant } => {
             let mut out = Vec::new();
             for (key, cfg) in &state.queues {
-                if key.project == project {
+                if key.tenant == tenant {
                     out.push((cfg.clone(), state.counts(key), key.name.clone()));
                 }
             }
             out.sort_by(|a, b| a.2.cmp(&b.2));
             ApplyOutcome::Queues(out)
         }
-        QueueCommand::GetQueueSummary { project, name } => {
-            let key = QueueKey { project, name };
+        QueueCommand::GetQueueSummary { tenant, name } => {
+            let key = QueueKey { tenant, name };
             let Some(cfg) = state.queues.get(&key).cloned() else {
                 return Err(ApplyError::QueueNotFound);
             };
@@ -915,7 +915,7 @@ pub fn apply(
             let mut out = Vec::new();
             for (key, cfg) in &state.queues {
                 if cfg.status == QueueLifecycle::Deleting {
-                    out.push((key.project, key.name.clone()));
+                    out.push((key.tenant, key.name.clone()));
                 }
             }
             ApplyOutcome::DeletingQueues(out)
@@ -929,7 +929,7 @@ pub fn apply(
                     return Err(ApplyError::InvalidTransition);
                 }
                 QueueKey {
-                    project: job.project,
+                    tenant: job.tenant,
                     name: job.queue.clone(),
                 }
             };
@@ -965,7 +965,7 @@ fn count_active(state: &QueueState, key: &QueueKey) -> usize {
     state
         .jobs
         .values()
-        .filter(|j| j.project == key.project && j.queue == key.name)
+        .filter(|j| j.tenant == key.tenant && j.queue == key.name)
         .filter(|j| {
             matches!(
                 j.status,
@@ -979,7 +979,7 @@ fn count_jobs(state: &QueueState, key: &QueueKey) -> usize {
     state
         .jobs
         .values()
-        .filter(|j| j.project == key.project && j.queue == key.name)
+        .filter(|j| j.tenant == key.tenant && j.queue == key.name)
         .count()
 }
 
@@ -992,7 +992,7 @@ fn force_cancel_active(
     let ids: Vec<Ulid> = state
         .jobs
         .values()
-        .filter(|j| j.project == key.project && j.queue == key.name)
+        .filter(|j| j.tenant == key.tenant && j.queue == key.name)
         .filter(|j| {
             matches!(
                 j.status,
@@ -1057,7 +1057,7 @@ fn is_claimable(job: &Job, now_ms: u64) -> bool {
 
 fn index_job(state: &mut QueueState, job: &Job, now_ms: u64, fx: &mut ApplySideEffect) {
     let key = QueueKey {
-        project: job.project,
+        tenant: job.tenant,
         name: job.queue.clone(),
     };
     match job.status {
@@ -1235,10 +1235,10 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(7);
         let mut gen = UlidGenerator::new();
         let mut cmds = Vec::new();
-        let project = ProjectId(99);
+        let tenant = TenantId(99);
         let queue = "prop".to_string();
         cmds.push(QueueCommand::EnsureQueue {
-            project,
+            tenant,
             name: queue.clone(),
         });
         let mut now = 1_000u64;
@@ -1249,7 +1249,7 @@ mod tests {
                     let id = gen.generate();
                     job_ids.push(id.clone());
                     cmds.push(QueueCommand::Enqueue {
-                        project,
+                        tenant,
                         queue: queue.clone(),
                         job_id: id,
                         payload: serde_json::json!({}),
@@ -1259,7 +1259,7 @@ mod tests {
                 }
                 1 if !job_ids.is_empty() => {
                     cmds.push(QueueCommand::Claim {
-                        project,
+                        tenant,
                         queue: queue.clone(),
                         worker_id: "w".into(),
                         batch: 1,
@@ -1291,12 +1291,12 @@ mod tests {
     #[test]
     fn nack_to_dlq_after_max_attempts() {
         let mut state = QueueState::new();
-        let project = ProjectId(7);
+        let tenant = TenantId(7);
         let queue = "dlq".to_string();
         apply(
             &mut state,
             QueueCommand::UpsertQueue {
-                project,
+                tenant,
                 name: queue.clone(),
                 max_attempts: Some(1),
                 webhook_url: None,
@@ -1308,7 +1308,7 @@ mod tests {
         apply(
             &mut state,
             QueueCommand::Enqueue {
-                project,
+                tenant,
                 queue: queue.clone(),
                 job_id: job_id.clone(),
                 payload: serde_json::json!({}),
@@ -1320,7 +1320,7 @@ mod tests {
         let (ApplyOutcome::Claimed(claimed), _) = apply(
             &mut state,
             QueueCommand::Claim {
-                project,
+                tenant,
                 queue: queue.clone(),
                 worker_id: "w".into(),
                 batch: 1,
@@ -1334,7 +1334,7 @@ mod tests {
         apply(
             &mut state,
             QueueCommand::Nack {
-                project,
+                tenant,
                 queue,
                 job_id,
                 worker_id: "w".into(),
@@ -1351,19 +1351,19 @@ mod tests {
 
     #[test]
     fn webhook_outbox_survives_replay_and_commits() {
-        let project = ProjectId(3);
+        let tenant = TenantId(3);
         let queue = "hooks".to_string();
         let job_id = UlidGenerator::new().generate();
         let mut cmds = vec![
             QueueCommand::UpsertQueue {
-                project,
+                tenant,
                 name: queue.clone(),
                 max_attempts: None,
                 webhook_url: Some("http://127.0.0.1:9".into()),
                 webhook_secret: Some("s".into()),
             },
             QueueCommand::Enqueue {
-                project,
+                tenant,
                 queue: queue.clone(),
                 job_id: job_id.clone(),
                 payload: serde_json::json!({"k": 1}),
@@ -1371,7 +1371,7 @@ mod tests {
                 now_ms: 1,
             },
             QueueCommand::Claim {
-                project,
+                tenant,
                 queue: queue.clone(),
                 worker_id: "w".into(),
                 batch: 1,
@@ -1392,7 +1392,7 @@ mod tests {
             }
         }
         cmds.push(QueueCommand::Ack {
-            project,
+            tenant,
             queue: queue.clone(),
             job_id: job_id.clone(),
             worker_id: "w".into(),
@@ -1418,13 +1418,13 @@ mod tests {
     #[test]
     fn stale_lease_token_ack_rejected() {
         let mut state = QueueState::new();
-        let project = ProjectId(1);
+        let tenant = TenantId(1);
         let queue = "q".to_string();
         let job_id = UlidGenerator::new().generate();
         apply(
             &mut state,
             QueueCommand::Enqueue {
-                project,
+                tenant,
                 queue: queue.clone(),
                 job_id: job_id.clone(),
                 payload: serde_json::json!({}),
@@ -1436,7 +1436,7 @@ mod tests {
         let (ApplyOutcome::Claimed(jobs), _) = apply(
             &mut state,
             QueueCommand::Claim {
-                project,
+                tenant,
                 queue: queue.clone(),
                 worker_id: "w".into(),
                 batch: 1,
@@ -1451,7 +1451,7 @@ mod tests {
             apply(
                 &mut state,
                 QueueCommand::Ack {
-                    project,
+                    tenant,
                     queue,
                     job_id: job_id.clone(),
                     worker_id: "w".into(),

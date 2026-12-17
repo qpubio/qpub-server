@@ -66,7 +66,7 @@ type limitsResp struct {
 
 type keyResp struct {
 	ID         string              `json:"id"`
-	ProjectID  string              `json:"project_id"`
+	TenantID  string              `json:"tenant_id"`
 	Name       string              `json:"name"`
 	SecretKey  string              `json:"secret_key"`
 	Permission map[string][]string `json:"permission"`
@@ -199,7 +199,7 @@ func TestControlProvision(t *testing.T) {
 			t.Fatalf("secret charset: %q", key.SecretKey)
 		}
 	}
-	if key.ProjectID != created.ID || key.Name != "probe" || key.Status != "active" {
+	if key.TenantID != created.ID || key.Name != "probe" || key.Status != "active" {
 		t.Fatalf("key: %+v", key)
 	}
 	if got := key.Permission["*"]; len(got) != 1 || got[0] != "*" {
