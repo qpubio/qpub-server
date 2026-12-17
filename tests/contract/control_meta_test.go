@@ -174,7 +174,7 @@ func TestControlMetaSurvivesKill9(t *testing.T) {
 	status, body := controlDo(t, http.MethodGet, "/control/v1/tenants/"+p.publicID, nil)
 	mustStatus(t, status, body, http.StatusOK)
 
-	ws, code, err := dialWS(p.basic)
+	ws, code, err := dialWS(p.basic, "")
 	if err != nil || code != 101 {
 		t.Fatalf("ws after restart: code=%d err=%v", code, err)
 	}

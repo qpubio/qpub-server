@@ -48,7 +48,7 @@ type wsConn struct {
 	w  sync.Mutex
 }
 
-func dialWS(auth string) (*wsConn, int, error) {
+func dialWS(auth string, query string) (*wsConn, int, error) {
 	conn, err := net.DialTimeout("tcp", "127.0.0.1:8131", 10*time.Second)
 	if err != nil {
 		return nil, 0, err
@@ -60,7 +60,11 @@ func dialWS(auth string) (*wsConn, int, error) {
 	}
 	key := base64.StdEncoding.EncodeToString(keyRaw)
 	var req strings.Builder
-	req.WriteString("GET /v1 HTTP/1.1\r\n")
+	path := "/v1"
+	if query != "" {
+		path += "?" + query
+	}
+	req.WriteString("GET " + path + " HTTP/1.1\r\n")
 	req.WriteString("Host: 127.0.0.1:8131\r\n")
 	req.WriteString("Upgrade: websocket\r\n")
 	req.WriteString("Connection: Upgrade\r\n")
@@ -238,7 +242,7 @@ func (w *wsConn) readFrame() (bool, byte, []byte, error) {
 
 func dialAuthed(t *testing.T, basic string) *wsConn {
 	t.Helper()
-	conn, status, err := dialWS(basic)
+	conn, status, err := dialWS(basic, "")
 	if err != nil {
 		t.Fatalf("dial: %v status=%d", err, status)
 	}
@@ -387,7 +391,7 @@ func TestManySubscribersOneChannel(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			conn, _, err := dialWS(p.basic)
+			conn, _, err := dialWS(p.basic, "")
 			if err != nil {
 				errCh <- err
 				return
@@ -482,7 +486,7 @@ func TestSlowConsumerDisconnectsWithoutLoss(t *testing.T) {
 	const subscribers = 100
 	conns := make([]*wsConn, subscribers)
 	for i := 0; i < subscribers; i++ {
-		conn, _, err := dialWS(p.basic)
+		conn, _, err := dialWS(p.basic, "")
 		if err != nil {
 			t.Fatal(err)
 		}
