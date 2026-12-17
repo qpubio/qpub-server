@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"time"
 
+	"github.com/golang-jwt/jwt/v4"
+	"github.com/qpubio/qpub-server/internal/domain/auth/token/claim"
 	shared "github.com/qpubio/qpub-server/internal/config/shared"
 	"github.com/qpubio/qpub-server/internal/shared/id"
 )
@@ -72,6 +75,53 @@ func main() {
 		})
 	}
 
+	type jwtFixture struct {
+		SigningMethod string          `json:"signing_method"`
+		Secret        string          `json:"secret"`
+		Aki           string          `json:"aki"`
+		Jti           string          `json:"jti"`
+		Alias         string          `json:"alias"`
+		Permission    json.RawMessage `json:"permission"`
+		Iat           int64           `json:"iat"`
+		Exp           int64           `json:"exp"`
+		Token         string          `json:"token"`
+	}
+
+	jwtRow := func() jwtFixture {
+		secret := "vector-secret-key-for-jwt-tests-only!!"
+		aki := g.HashID(1)
+		perm := json.RawMessage(`{"fixture":["subscribe","publish"]}`)
+		iat := int64(1_700_000_000)
+		exp := int64(2_000_000_000)
+		jti := "AYafAAAAgAAAAAAAAAAAAQ"
+		c := &claim.APIKeyClaim{
+			Alias:      "fixture-alias",
+			Permission: perm,
+			RegisteredClaims: jwt.RegisteredClaims{
+				ID:        jti,
+				IssuedAt:  jwt.NewNumericDate(time.Unix(iat, 0)),
+				ExpiresAt: jwt.NewNumericDate(time.Unix(exp, 0)),
+			},
+		}
+		tok := jwt.NewWithClaims(jwt.SigningMethodHS256, c)
+		tok.Header["aki"] = aki
+		signed, err := tok.SignedString([]byte(secret))
+		if err != nil {
+			panic(err)
+		}
+		return jwtFixture{
+			SigningMethod: "HS256",
+			Secret:        secret,
+			Aki:           aki,
+			Jti:           jti,
+			Alias:         "fixture-alias",
+			Permission:    perm,
+			Iat:           iat,
+			Exp:           exp,
+			Token:         signed,
+		}
+	}()
+
 	out := struct {
 		HashLength          int       `json:"hash_length"`
 		Alphabet            string    `json:"alphabet"`
@@ -79,6 +129,7 @@ func main() {
 		HashOfZero          string    `json:"hash_of_zero"`
 		HashIDs             []hashRow `json:"hashids"`
 		ULIDs               []ulidRow `json:"ulids"`
+		JWT                 jwtFixture `json:"jwt"`
 	}{
 		HashLength:          11,
 		Alphabet:            "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
@@ -86,6 +137,7 @@ func main() {
 		HashOfZero:          g.HashID(0),
 		HashIDs:             hashes,
 		ULIDs:               ulids,
+		JWT:                 jwtRow,
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
