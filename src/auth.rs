@@ -1,5 +1,7 @@
 //! API-key parsing and the permission checks from `internal/shared/permission`.
 
+pub mod token;
+
 use std::collections::BTreeMap;
 
 use base64::engine::general_purpose::STANDARD;

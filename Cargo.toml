@@ -28,6 +28,7 @@ hmac = "0.12"
 hex = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 sha2 = "0.10"
+jsonwebtoken = "9"
 
 [dev-dependencies]
 openraft-memstore = "0.10.2"

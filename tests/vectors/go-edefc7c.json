@@ -98,5 +98,21 @@
       "bytes_hex": "01869f00000080000000000000000001",
       "ulid": "AYafAAAAgAAAAAAAAAAAAQ"
     }
-  ]
+  ],
+  "jwt": {
+    "signing_method": "HS256",
+    "secret": "vector-secret-key-for-jwt-tests-only!!",
+    "aki": "00000000001",
+    "jti": "AYafAAAAgAAAAAAAAAAAAQ",
+    "alias": "fixture-alias",
+    "permission": {
+      "fixture": [
+        "subscribe",
+        "publish"
+      ]
+    },
+    "iat": 1700000000,
+    "exp": 2000000000,
+    "token": "eyJha2kiOiIwMDAwMDAwMDAwMSIsImFsZyI6IkhTMjU2IiwidHlwIjoiSldUIn0.eyJhbGlhcyI6ImZpeHR1cmUtYWxpYXMiLCJwZXJtaXNzaW9uIjp7ImZpeHR1cmUiOlsic3Vic2NyaWJlIiwicHVibGlzaCJdfSwiZXhwIjoyMDAwMDAwMDAwLCJpYXQiOjE3MDAwMDAwMDAsImp0aSI6IkFZYWZBQUFBZ0FBQUFBQUFBQUFBQVEifQ.Lprhrmf-6JUD---6wfH2ygSEIQB6gxfDXa3jgrVN28s"
+  }
 }

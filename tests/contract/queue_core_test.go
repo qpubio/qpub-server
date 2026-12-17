@@ -16,7 +16,7 @@ func restURL(path string) string {
 	return "http://127.0.0.1:8111/v1" + path
 }
 
-func restDo(t *testing.T, prov provisioned, method, path string, in any) (int, []byte) {
+func restDoAuth(t *testing.T, method, path, auth string, in any) (int, []byte) {
 	t.Helper()
 	var body io.Reader
 	if in != nil {
@@ -31,7 +31,9 @@ func restDo(t *testing.T, prov provisioned, method, path string, in any) (int, [
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", prov.basic)
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +44,10 @@ func restDo(t *testing.T, prov provisioned, method, path string, in any) (int, [
 		t.Fatal(err)
 	}
 	return resp.StatusCode, out
+}
+
+func restDo(t *testing.T, prov provisioned, method, path string, in any) (int, []byte) {
+	return restDoAuth(t, method, path, prov.basic, in)
 }
 
 type jobCountsResp struct {
