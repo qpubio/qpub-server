@@ -705,7 +705,7 @@ async fn register_worker(
             StatusCode::CREATED,
             Json(json!({
                 "id": w.id.as_str(),
-                "tenant_id": id::tenant_public_id(w.tenant, app.cfg.hash_length).as_str(),
+                "tenant_id": w.tenant.0,
                 "name": w.name,
                 "queues": w.queues,
                 "last_seen_at": ms_to_rfc3339(w.last_seen_ms),
@@ -736,7 +736,7 @@ async fn heartbeat_worker(
     match app.queues.heartbeat_worker(authed.tenant, wid).await {
         Ok(w) => Json(json!({
             "id": w.id.as_str(),
-            "tenant_id": id::tenant_public_id(w.tenant, app.cfg.hash_length).as_str(),
+            "tenant_id": w.tenant.0,
             "name": w.name,
             "queues": w.queues,
             "last_seen_at": ms_to_rfc3339(w.last_seen_ms),

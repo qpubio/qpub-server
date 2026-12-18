@@ -78,7 +78,7 @@ func restNack(t *testing.T, prov provisioned, q, jobID, worker, reason, retryDel
 
 func controlGetJob(t *testing.T, prov provisioned, q, jobID string) jobDTO {
 	t.Helper()
-	path := fmt.Sprintf("/control/v1/tenants/%s/queues/%s/jobs/%s", prov.publicID, q, jobID)
+	path := fmt.Sprintf("/control/v1/tenants/%s/queues/%s/jobs/%s", prov.tenantPath(), q, jobID)
 	status, raw := controlDo(t, http.MethodGet, path, nil)
 	mustStatus(t, status, raw, http.StatusOK)
 	var job jobDTO
@@ -127,7 +127,7 @@ func TestQueueNackRetryDelayAndDLQ(t *testing.T) {
 	if job.Attempt < 3 {
 		t.Fatalf("dlq job attempt=%d", job.Attempt)
 	}
-	counts := controlJobCounts(t, prov.publicID, q)
+	counts := controlJobCounts(t, prov.tenantPath(), q)
 	if counts.DLQ != 1 || counts.Running != 0 {
 		t.Fatalf("counts after dlq: %+v", counts)
 	}
@@ -144,7 +144,7 @@ func TestQueueCancelRunningRejectsAck(t *testing.T) {
 		t.Fatalf("pull: %v", id)
 	}
 
-	path := fmt.Sprintf("/control/v1/tenants/%s/queues/%s/jobs/%s", prov.publicID, q, jobID)
+	path := fmt.Sprintf("/control/v1/tenants/%s/queues/%s/jobs/%s", prov.tenantPath(), q, jobID)
 	status, body := controlDo(t, http.MethodDelete, path, nil)
 	mustStatus(t, status, body, http.StatusOK)
 
@@ -174,7 +174,7 @@ func TestQueueManualRetryFromDLQ(t *testing.T) {
 	restNack(t, prov, q, jobID, "w", "fail", "10ms")
 	waitForJobStatus(t, prov, q, jobID, "dlq", 3*time.Second)
 
-	retryPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s/jobs/%s/retry", prov.publicID, q, jobID)
+	retryPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s/jobs/%s/retry", prov.tenantPath(), q, jobID)
 	status, body := controlDo(t, http.MethodPost, retryPath, nil)
 	mustStatus(t, status, body, http.StatusOK)
 
@@ -191,7 +191,7 @@ func TestQueueManualRetryFromDLQ(t *testing.T) {
 		"worker_id": "w2",
 	})
 	mustStatus(t, status, body, http.StatusOK)
-	counts := controlJobCounts(t, prov.publicID, q)
+	counts := controlJobCounts(t, prov.tenantPath(), q)
 	if counts.Completed != 1 {
 		t.Fatalf("counts: %+v", counts)
 	}
@@ -219,7 +219,7 @@ func TestWorkerRegisterAndHeartbeat(t *testing.T) {
 	})
 	mustStatus(t, status, body, http.StatusOK)
 
-	path := fmt.Sprintf("/control/v1/tenants/%s/workers", prov.publicID)
+	path := fmt.Sprintf("/control/v1/tenants/%s/workers", prov.tenantPath())
 	status, body = controlDo(t, http.MethodGet, path, nil)
 	mustStatus(t, status, body, http.StatusOK)
 	var list struct {

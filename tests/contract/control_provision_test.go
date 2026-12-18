@@ -3,9 +3,9 @@ package contract
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -14,6 +14,10 @@ const controlToken = "bench-control-token"
 
 func controlURL(path string) string {
 	return "http://127.0.0.1:8091" + path
+}
+
+func tenantPath(id int64) string {
+	return strconv.FormatInt(id, 10)
 }
 
 func controlDo(t *testing.T, method, path string, in any) (int, []byte) {
@@ -52,13 +56,13 @@ func mustStatus(t *testing.T, got int, body []byte, want int) {
 }
 
 type tenantResp struct {
-	ID        string `json:"id"`
+	ID        int64  `json:"id"`
 	Status    string `json:"status"`
 	CreatedAt string `json:"created_at"`
 }
 
 type limitsResp struct {
-	TenantID          string `json:"tenant_id"`
+	TenantID          int64  `json:"tenant_id"`
 	InboundPerSecond  int64  `json:"inbound_per_second"`
 	OutboundPerSecond int64  `json:"outbound_per_second"`
 	UpdatedAt         string `json:"updated_at"`
@@ -66,7 +70,7 @@ type limitsResp struct {
 
 type keyResp struct {
 	ID         string              `json:"id"`
-	TenantID  string              `json:"tenant_id"`
+	TenantID   int64               `json:"tenant_id"`
 	Name       string              `json:"name"`
 	SecretKey  string              `json:"secret_key"`
 	Permission map[string][]string `json:"permission"`
@@ -84,10 +88,14 @@ func parseTime(t *testing.T, s string) {
 
 // provisioned is a tenant and a wildcard key, the same shape the bench harness creates.
 type provisioned struct {
-	publicID string
+	tenantID int64
 	keyID    string
 	secret   string
 	basic    string
+}
+
+func (p provisioned) tenantPath() string {
+	return tenantPath(p.tenantID)
 }
 
 func provisionTenant(t *testing.T, id int) provisioned {
@@ -98,13 +106,14 @@ func provisionTenant(t *testing.T, id int) provisioned {
 	if err := json.Unmarshal(body, &created); err != nil {
 		t.Fatal(err)
 	}
-	if created.ID == "" {
-		t.Fatalf("empty public id: %s", body)
+	if created.ID != int64(id) {
+		t.Fatalf("tenant id = %d, want %d: %s", created.ID, id, body)
 	}
+	path := tenantPath(created.ID)
 	limits := map[string]any{"inbound_per_second": -1, "outbound_per_second": -1}
-	status, body = controlDo(t, http.MethodPut, "/control/v1/tenants/"+created.ID+"/limits", limits)
+	status, body = controlDo(t, http.MethodPut, "/control/v1/tenants/"+path+"/limits", limits)
 	mustStatus(t, status, body, http.StatusOK)
-	status, body = controlDo(t, http.MethodPost, "/control/v1/tenants/"+created.ID+"/keys", map[string]any{
+	status, body = controlDo(t, http.MethodPost, "/control/v1/tenants/"+path+"/keys", map[string]any{
 		"name":       "bench",
 		"permission": map[string][]string{"*": {"*"}},
 	})
@@ -118,7 +127,7 @@ func provisionTenant(t *testing.T, id int) provisioned {
 	}
 	token := key.ID + ":" + key.SecretKey
 	return provisioned{
-		publicID: created.ID,
+		tenantID: created.ID,
 		keyID:    key.ID,
 		secret:   key.SecretKey,
 		basic:    "Basic " + b64(token),
@@ -133,12 +142,13 @@ func TestControlProvision(t *testing.T) {
 	if err := json.Unmarshal(body, &created); err != nil {
 		t.Fatal(err)
 	}
-	if created.ID == "" || created.ID == fmt.Sprint(internalID) {
-		t.Fatalf("public id = %q", created.ID)
+	if created.ID != internalID {
+		t.Fatalf("tenant id = %d, want %d", created.ID, internalID)
 	}
 	parseTime(t, created.CreatedAt)
 
-	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/"+created.ID, nil)
+	path := tenantPath(created.ID)
+	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/"+path, nil)
 	mustStatus(t, status, body, http.StatusOK)
 	var got tenantResp
 	if err := json.Unmarshal(body, &got); err != nil {
@@ -149,7 +159,7 @@ func TestControlProvision(t *testing.T) {
 	}
 	parseTime(t, got.CreatedAt)
 
-	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/"+created.ID+"/limits", nil)
+	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/"+path+"/limits", nil)
 	mustStatus(t, status, body, http.StatusOK)
 	var defaults limitsResp
 	if err := json.Unmarshal(body, &defaults); err != nil {
@@ -159,7 +169,7 @@ func TestControlProvision(t *testing.T) {
 		t.Fatalf("default limits: %+v", defaults)
 	}
 
-	status, body = controlDo(t, http.MethodPut, "/control/v1/tenants/"+created.ID+"/limits", map[string]any{
+	status, body = controlDo(t, http.MethodPut, "/control/v1/tenants/"+path+"/limits", map[string]any{
 		"inbound_per_second":  5,
 		"outbound_per_second": 7,
 	})
@@ -173,7 +183,7 @@ func TestControlProvision(t *testing.T) {
 	}
 	parseTime(t, put.UpdatedAt)
 
-	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/"+created.ID+"/limits", nil)
+	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/"+path+"/limits", nil)
 	mustStatus(t, status, body, http.StatusOK)
 	var limits limitsResp
 	if err := json.Unmarshal(body, &limits); err != nil {
@@ -183,7 +193,7 @@ func TestControlProvision(t *testing.T) {
 		t.Fatalf("get limits: %+v", limits)
 	}
 
-	status, body = controlDo(t, http.MethodPost, "/control/v1/tenants/"+created.ID+"/keys", map[string]any{
+	status, body = controlDo(t, http.MethodPost, "/control/v1/tenants/"+path+"/keys", map[string]any{
 		"name": "probe",
 	})
 	mustStatus(t, status, body, http.StatusCreated)
@@ -207,10 +217,10 @@ func TestControlProvision(t *testing.T) {
 	}
 	parseTime(t, key.CreatedAt)
 
-	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/"+created.ID+"/stats", nil)
+	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/"+path+"/stats", nil)
 	mustStatus(t, status, body, http.StatusOK)
 	var stats struct {
-		TenantID    string                     `json:"tenant_id"`
+		TenantID    int64                      `json:"tenant_id"`
 		InstanceID  string                     `json:"instance_id"`
 		Stats       map[string]json.RawMessage `json:"stats"`
 		CollectedAt string                     `json:"collected_at"`
@@ -219,7 +229,7 @@ func TestControlProvision(t *testing.T) {
 		t.Fatal(err)
 	}
 	if stats.TenantID != created.ID || stats.InstanceID == "" {
-		t.Fatalf("stats envelope: %s", body)
+		t.Fatalf("stats: %+v", stats)
 	}
 	parseTime(t, stats.CollectedAt)
 	for _, k := range []string{"msg:in", "msg:out", "bw:in", "bw:out", "conn", "chan", "sub", "msg:drop"} {
@@ -229,7 +239,7 @@ func TestControlProvision(t *testing.T) {
 	}
 
 	// "0" resolves to the platform sentinel. With no tenant row, Go answers 404.
-	// A path that does not resolve (GetByPublicID misses) is 400 "invalid tenant id".
+	// A path that does not resolve (invalid decimal) is 400 "invalid tenant id".
 	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/0", nil)
 	mustStatus(t, status, body, http.StatusNotFound)
 	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/0/stats", nil)
@@ -242,7 +252,7 @@ func TestControlProvision(t *testing.T) {
 		t.Fatal(err)
 	}
 	if again.ID != created.ID {
-		t.Fatalf("second create id = %q, want %q", again.ID, created.ID)
+		t.Fatalf("second create id = %d, want %d", again.ID, created.ID)
 	}
 }
 

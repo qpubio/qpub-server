@@ -17,7 +17,6 @@ const SECRET_CHARSET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuv
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Tenant {
     pub id: TenantId,
-    pub public_id: PublicId,
     pub status: String,
     pub created_at: String,
 }
@@ -70,7 +69,6 @@ pub struct ApiKey {
 pub struct Meta {
     hash_length: usize,
     tenants: BTreeMap<TenantId, Tenant>,
-    by_public: BTreeMap<String, TenantId>,
     limits: BTreeMap<TenantId, Limits>,
     keys: BTreeMap<i64, ApiKey>,
     next_key_id: i64,
@@ -154,7 +152,6 @@ impl Meta {
         Self {
             hash_length,
             tenants: BTreeMap::new(),
-            by_public: BTreeMap::new(),
             limits: BTreeMap::new(),
             keys: BTreeMap::new(),
             next_key_id: 1,
@@ -173,11 +170,6 @@ impl Meta {
 
     pub fn tenant(&self, id: TenantId) -> Option<&Tenant> {
         self.tenants.get(&id)
-    }
-
-    pub fn tenant_by_public(&self, public_id: &str) -> Option<&Tenant> {
-        let id = self.by_public.get(public_id)?;
-        self.tenants.get(id)
     }
 
     pub fn limits(&self, id: TenantId) -> Option<&Limits> {
@@ -269,12 +261,9 @@ fn create_tenant(meta: &mut Meta, id: TenantId) -> Result<ApplyOutcome, ApplyErr
     }
     let tenant = Tenant {
         id,
-        public_id: id::tenant_public_id(id, meta.hash_length),
         status: "active".to_string(),
         created_at: now_rfc3339(),
     };
-    meta.by_public
-        .insert(tenant.public_id.as_str().to_string(), id);
     meta.tenants.insert(id, tenant.clone());
     Ok(ApplyOutcome::Tenant(tenant))
 }
@@ -519,22 +508,21 @@ mod tests {
         let ApplyOutcome::Tenant(b) = second else {
             panic!("tenant");
         };
-        assert_eq!(a.public_id, b.public_id);
+        assert_eq!(a.id, b.id);
         assert_eq!(a.created_at, b.created_at);
-        assert_eq!(a.public_id.as_str(), id::encode_base62_fixed(42, 11));
         assert_eq!(meta.len(), 1);
         assert!(apply(&mut meta, MetaCommand::CreateTenant { id: TenantId(-1) },).is_err());
     }
 
     #[test]
-    fn tenant_zero_uses_the_sentinel_public_id() {
+    fn tenant_zero_is_a_normal_row() {
         let mut meta = Meta::new(11);
         let ApplyOutcome::Tenant(tenant) =
             apply(&mut meta, MetaCommand::CreateTenant { id: TenantId(0) }).unwrap()
         else {
             panic!("tenant");
         };
-        assert_eq!(tenant.public_id.as_str(), "0");
+        assert_eq!(tenant.id, TenantId(0));
         assert_eq!(meta.len(), 1);
         let _ = apply(&mut meta, MetaCommand::CreateTenant { id: TenantId(0) }).unwrap();
         assert_eq!(meta.len(), 1);

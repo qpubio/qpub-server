@@ -123,18 +123,16 @@ func main() {
 	}()
 
 	out := struct {
-		HashLength          int       `json:"hash_length"`
-		Alphabet            string    `json:"alphabet"`
-		SentinelTenantZero string    `json:"sentinel_tenant_zero"`
-		HashOfZero          string    `json:"hash_of_zero"`
+		HashLength int       `json:"hash_length"`
+		Alphabet   string    `json:"alphabet"`
+		HashOfZero string    `json:"hash_of_zero"`
 		HashIDs             []hashRow `json:"hashids"`
 		ULIDs               []ulidRow `json:"ulids"`
 		JWT                 jwtFixture `json:"jwt"`
 	}{
-		HashLength:          11,
-		Alphabet:            "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
-		SentinelTenantZero: "0",
-		HashOfZero:          g.HashID(0),
+		HashLength: 11,
+		Alphabet:   "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+		HashOfZero: g.HashID(0),
 		HashIDs:             hashes,
 		ULIDs:               ulids,
 		JWT:                 jwtRow,

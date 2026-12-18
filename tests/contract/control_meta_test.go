@@ -107,10 +107,10 @@ func TestControlMetaListAndKeys(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("list tenants missing %s: %s", created.ID, body)
+		t.Fatalf("list tenants missing %d: %s", created.ID, body)
 	}
 
-	status, body = controlDo(t, http.MethodPost, "/control/v1/tenants/"+created.ID+"/keys", map[string]any{
+	status, body = controlDo(t, http.MethodPost, "/control/v1/tenants/"+tenantPath(created.ID)+"/keys", map[string]any{
 		"name": "alpha",
 	})
 	mustStatus(t, status, body, http.StatusCreated)
@@ -119,7 +119,7 @@ func TestControlMetaListAndKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/"+created.ID+"/keys", nil)
+	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/"+tenantPath(created.ID)+"/keys", nil)
 	mustStatus(t, status, body, http.StatusOK)
 	var keysWrap struct {
 		Keys []keyResp `json:"keys"`
@@ -131,7 +131,7 @@ func TestControlMetaListAndKeys(t *testing.T) {
 		t.Fatalf("expected keys: %s", body)
 	}
 
-	status, body = controlDo(t, http.MethodPut, "/control/v1/tenants/"+created.ID+"/keys/"+keyA.ID, map[string]any{
+	status, body = controlDo(t, http.MethodPut, "/control/v1/tenants/"+tenantPath(created.ID)+"/keys/"+keyA.ID, map[string]any{
 		"name":   "renamed",
 		"status": "inactive",
 	})
@@ -144,13 +144,13 @@ func TestControlMetaListAndKeys(t *testing.T) {
 		t.Fatalf("update key: %+v", updated)
 	}
 
-	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/"+created.ID+"/limits", nil)
+	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/"+tenantPath(created.ID)+"/limits", nil)
 	mustStatus(t, status, body, http.StatusOK)
 
-	status, body = controlDo(t, http.MethodDelete, "/control/v1/tenants/"+created.ID+"/keys/"+keyA.ID, nil)
+	status, body = controlDo(t, http.MethodDelete, "/control/v1/tenants/"+tenantPath(created.ID)+"/keys/"+keyA.ID, nil)
 	mustStatus(t, status, body, http.StatusNoContent)
 
-	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/"+created.ID+"/keys", nil)
+	status, body = controlDo(t, http.MethodGet, "/control/v1/tenants/"+tenantPath(created.ID)+"/keys", nil)
 	mustStatus(t, status, body, http.StatusOK)
 	if err := json.Unmarshal(body, &keysWrap); err != nil {
 		t.Fatal(err)
@@ -171,7 +171,7 @@ func TestControlMetaSurvivesKill9(t *testing.T) {
 
 	kill9AndRestart(t)
 
-	status, body := controlDo(t, http.MethodGet, "/control/v1/tenants/"+p.publicID, nil)
+	status, body := controlDo(t, http.MethodGet, "/control/v1/tenants/"+p.tenantPath(), nil)
 	mustStatus(t, status, body, http.StatusOK)
 
 	ws, code, err := dialWS(p.basic, "")
@@ -191,7 +191,7 @@ func TestControlMetaBulkCreateSurvivesKill9(t *testing.T) {
 		t.Skip("bulk restart contract")
 	}
 	type created struct {
-		public string
+		id int64
 	}
 	const base = 450000
 	var ok []created
@@ -205,15 +205,15 @@ func TestControlMetaBulkCreateSurvivesKill9(t *testing.T) {
 		if err := json.Unmarshal(body, &ten); err != nil {
 			t.Fatal(err)
 		}
-		ok = append(ok, created{public: ten.ID})
+		ok = append(ok, created{id: ten.ID})
 	}
 
 	kill9AndRestart(t)
 
 	for i, c := range ok {
-		status, body := controlDo(t, http.MethodGet, "/control/v1/tenants/"+c.public, nil)
+		status, body := controlDo(t, http.MethodGet, "/control/v1/tenants/"+tenantPath(c.id), nil)
 		if status != http.StatusOK {
-			t.Fatalf("get after restart [%d] %s: status %d %s", i, c.public, status, body)
+			t.Fatalf("get after restart [%d] %d: status %d %s", i, c.id, status, body)
 		}
 	}
 }

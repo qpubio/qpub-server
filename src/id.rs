@@ -1,7 +1,7 @@
 //! Public ids and ULIDs, matching `internal/shared/id`.
 //!
-//! The hash salt is unused. Tenant 0's public id is the sentinel `"0"`, not the
-//! 11-character encoding of zero.
+//! Hash helpers pad API key public ids to `hash_length`. Tenants use raw `TenantId`
+//! integers on the control plane; they do not get hash public ids.
 
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,7 +18,7 @@ const ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqr
 #[serde(transparent)]
 pub struct TenantId(pub i64);
 
-/// 11-character public id, or the sentinel `"0"` for tenant 0.
+/// Fixed-length API key public id on the wire.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PublicId(String);
@@ -31,6 +31,7 @@ pub struct Ulid(String);
 #[derive(Debug, PartialEq, Eq)]
 pub enum IdError {
     InvalidHash,
+    InvalidTenantId,
     #[allow(dead_code)] // returned by Ulid::to_bytes, which the vectors call
     InvalidUlid,
 }
@@ -39,6 +40,7 @@ impl fmt::Display for IdError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             IdError::InvalidHash => write!(f, "invalid hash id"),
+            IdError::InvalidTenantId => write!(f, "invalid tenant id"),
             IdError::InvalidUlid => write!(f, "invalid ulid"),
         }
     }
@@ -90,13 +92,16 @@ impl fmt::Display for Ulid {
     }
 }
 
-/// Public id for a tenant. Zero is the sentinel `"0"`.
-pub fn tenant_public_id(id: TenantId, length: usize) -> PublicId {
-    if id.0 == 0 {
-        PublicId("0".to_string())
-    } else {
-        PublicId(encode_base62_fixed(id.0, length))
+/// Parses a control path or JSON string tenant id (`"0"` or decimal).
+pub fn parse_tenant_id_str(raw: &str) -> Result<TenantId, IdError> {
+    if raw == "0" {
+        return Ok(TenantId(0));
     }
+    let n: i64 = raw.parse().map_err(|_| IdError::InvalidTenantId)?;
+    if n < 0 {
+        return Err(IdError::InvalidTenantId);
+    }
+    Ok(TenantId(n))
 }
 
 /// Encodes `num` as base62, padded with leading zeros to `length`.
@@ -133,14 +138,6 @@ pub fn parse_hash_id(hash: &str, length: usize) -> Result<i64, IdError> {
         return Err(IdError::InvalidHash);
     }
     decode_base62(hash)
-}
-
-/// `"0"` is tenant 0. Any other value is a fixed-length hash.
-pub fn parse_tenant_public_id(hash: &str, length: usize) -> Result<TenantId, IdError> {
-    if hash == "0" {
-        return Ok(TenantId(0));
-    }
-    Ok(TenantId(parse_hash_id(hash, length)?))
 }
 
 fn decode_base62(encoded: &str) -> Result<i64, IdError> {
@@ -225,7 +222,6 @@ mod tests {
     #[derive(Deserialize)]
     struct Vectors {
         hash_length: usize,
-        sentinel_tenant_zero: String,
         hash_of_zero: String,
         hashids: Vec<HashRow>,
         ulids: Vec<UlidRow>,
@@ -250,13 +246,8 @@ mod tests {
     #[test]
     fn matches_go_vectors() {
         let v = vectors();
-        assert_eq!(v.sentinel_tenant_zero, "0");
-        assert_ne!(v.sentinel_tenant_zero, v.hash_of_zero);
-        assert_eq!(
-            tenant_public_id(TenantId(0), v.hash_length).as_str(),
-            v.sentinel_tenant_zero
-        );
         assert_eq!(encode_base62_fixed(0, v.hash_length), v.hash_of_zero);
+        assert_eq!(parse_tenant_id_str("0").unwrap(), TenantId(0));
 
         for row in &v.hashids {
             assert_eq!(
@@ -285,18 +276,12 @@ mod tests {
     }
 
     #[test]
-    fn sentinel_is_not_the_hash_of_zero() {
+    fn tenant_id_strings_are_decimal_not_hashids() {
         let v = vectors();
         assert!(parse_hash_id("0", v.hash_length).is_err());
-        assert_eq!(
-            parse_tenant_public_id("0", v.hash_length).unwrap(),
-            TenantId(0)
-        );
+        assert_eq!(parse_tenant_id_str("42001").unwrap(), TenantId(42001));
         let hashed = encode_base62_fixed(1001, v.hash_length);
-        assert_eq!(
-            parse_tenant_public_id(&hashed, v.hash_length).unwrap(),
-            TenantId(1001)
-        );
+        assert!(parse_tenant_id_str(&hashed).is_err());
     }
 
     #[test]

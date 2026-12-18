@@ -1,7 +1,6 @@
 {
   "hash_length": 11,
   "alphabet": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
-  "sentinel_tenant_zero": "0",
   "hash_of_zero": "00000000000",
   "hashids": [
     {

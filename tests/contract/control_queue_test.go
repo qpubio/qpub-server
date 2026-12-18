@@ -17,7 +17,7 @@ func TestControlQueueListGetDelete(t *testing.T) {
 	})
 	mustStatus(t, status, body, http.StatusOK)
 
-	listPath := fmt.Sprintf("/control/v1/tenants/%s/queues", prov.publicID)
+	listPath := fmt.Sprintf("/control/v1/tenants/%s/queues", prov.tenantPath())
 	status, body = controlDo(t, http.MethodGet, listPath, nil)
 	mustStatus(t, status, body, http.StatusOK)
 	var list struct {
@@ -43,11 +43,11 @@ func TestControlQueueListGetDelete(t *testing.T) {
 		t.Fatalf("list queues: %s", body)
 	}
 
-	getPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s", prov.publicID, q)
+	getPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s", prov.tenantPath(), q)
 	status, body = controlDo(t, http.MethodGet, getPath, nil)
 	mustStatus(t, status, body, http.StatusOK)
 
-	delPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s", prov.publicID, q)
+	delPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s", prov.tenantPath(), q)
 	status, body = controlDo(t, http.MethodDelete, delPath, nil)
 	mustStatus(t, status, body, http.StatusNoContent)
 
@@ -66,7 +66,7 @@ func TestControlQueueDeleteActiveJobsWithoutForce(t *testing.T) {
 		t.Fatal("pull")
 	}
 
-	delPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s", prov.publicID, q)
+	delPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s", prov.tenantPath(), q)
 	status, body := controlDo(t, http.MethodDelete, delPath, nil)
 	mustStatus(t, status, body, http.StatusBadRequest)
 }
@@ -79,14 +79,14 @@ func TestControlQueueDeleteForce(t *testing.T) {
 	_ = restEnqueue(t, prov, q, map[string]any{"b": 1})
 	_, _ = restPullOne(t, prov, q, "w")
 
-	delPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s?force=true", prov.publicID, q)
+	delPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s?force=true", prov.tenantPath(), q)
 	status, body := controlDo(t, http.MethodDelete, delPath, nil)
 	if status != http.StatusAccepted && status != http.StatusNoContent {
 		t.Fatalf("delete force status %d: %s", status, body)
 	}
 
 	deadline := time.Now().Add(30 * time.Second)
-	getPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s", prov.publicID, q)
+	getPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s", prov.tenantPath(), q)
 	for time.Now().Before(deadline) {
 		status, _ = controlDo(t, http.MethodGet, getPath, nil)
 		if status == http.StatusNotFound {
@@ -99,7 +99,7 @@ func TestControlQueueDeleteForce(t *testing.T) {
 
 func TestControlTenantDeleteAccepted(t *testing.T) {
 	prov := provisionTenant(t, 46004)
-	path := fmt.Sprintf("/control/v1/tenants/%s", prov.publicID)
+	path := fmt.Sprintf("/control/v1/tenants/%s", prov.tenantPath())
 	status, body := controlDo(t, http.MethodDelete, path, nil)
 	mustStatus(t, status, body, http.StatusAccepted)
 	var resp struct {
@@ -123,11 +123,11 @@ func TestControlJobListAndCancel(t *testing.T) {
 	restPutQueue(t, prov, q, nil)
 	jobID := restEnqueue(t, prov, q, map[string]any{"c": 1})
 
-	jobsPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s/jobs?status=pending", prov.publicID, q)
+	jobsPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s/jobs?status=pending", prov.tenantPath(), q)
 	status, body := controlDo(t, http.MethodGet, jobsPath, nil)
 	mustStatus(t, status, body, http.StatusOK)
 
-	cancelPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s/jobs/%s", prov.publicID, q, jobID)
+	cancelPath := fmt.Sprintf("/control/v1/tenants/%s/queues/%s/jobs/%s", prov.tenantPath(), q, jobID)
 	status, body = controlDo(t, http.MethodDelete, cancelPath, nil)
 	mustStatus(t, status, body, http.StatusOK)
 

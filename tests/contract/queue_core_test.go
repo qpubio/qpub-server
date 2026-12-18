@@ -108,7 +108,7 @@ func TestQueueCoreEnqueuePullAck(t *testing.T) {
 	})
 	mustStatus(t, status, body, http.StatusOK)
 
-	counts := controlJobCounts(t, prov.publicID, q)
+	counts := controlJobCounts(t, prov.tenantPath(), q)
 	if counts.Completed != 1 || counts.Running != 0 || counts.Pending != 0 {
 		t.Fatalf("counts after ack: %+v", counts)
 	}
@@ -247,7 +247,7 @@ func TestQueueKill9MidDrainRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(resp.Jobs) == 0 {
-			counts := controlJobCounts(t, prov.publicID, q)
+			counts := controlJobCounts(t, prov.tenantPath(), q)
 			if counts.Completed == int64(total) {
 				break
 			}
@@ -265,7 +265,7 @@ func TestQueueKill9MidDrainRecovery(t *testing.T) {
 		}
 	}
 
-	counts := controlJobCounts(t, prov.publicID, q)
+	counts := controlJobCounts(t, prov.tenantPath(), q)
 	if counts.Completed != int64(total) {
 		t.Fatalf("completed %d, want %d; counts=%+v", counts.Completed, total, counts)
 	}

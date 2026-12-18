@@ -129,20 +129,20 @@ struct CreateKeyBody {
 
 #[derive(Serialize)]
 struct TenantCreated {
-    id: String,
+    id: i64,
     created_at: String,
 }
 
 #[derive(Serialize)]
 struct TenantView {
-    id: String,
+    id: i64,
     status: String,
     created_at: String,
 }
 
 #[derive(Serialize)]
 struct LimitsView {
-    tenant_id: String,
+    tenant_id: i64,
     inbound_per_second: i64,
     outbound_per_second: i64,
     updated_at: String,
@@ -151,7 +151,7 @@ struct LimitsView {
 #[derive(Serialize)]
 struct KeyView {
     id: String,
-    tenant_id: String,
+    tenant_id: i64,
     name: String,
     secret_key: String,
     permission: Value,
@@ -162,7 +162,7 @@ struct KeyView {
 
 #[derive(Serialize)]
 struct StatsView {
-    tenant_id: String,
+    tenant_id: i64,
     instance_id: String,
     stats: std::collections::BTreeMap<String, i64>,
     collected_at: String,
@@ -180,7 +180,7 @@ async fn create_tenant(
         Ok(ApplyOutcome::Tenant(tenant)) => (
             StatusCode::CREATED,
             Json(TenantCreated {
-                id: tenant.public_id.as_str().to_string(),
+                id: tenant.id.0,
                 created_at: tenant.created_at,
             }),
         )
@@ -196,7 +196,7 @@ async fn get_tenant(State(app): State<AppState>, Path(id): Path<String>) -> Resp
         return missing_or_invalid(&app.meta, &id);
     };
     Json(TenantView {
-        id: tenant.public_id.as_str().to_string(),
+        id: tenant.id.0,
         status: tenant.status,
         created_at: tenant.created_at,
     })
@@ -208,18 +208,6 @@ async fn get_limits(State(app): State<AppState>, Path(id): Path<String>) -> Resp
         return bad_request("invalid tenant id");
     };
     let meta = app.meta.load();
-    let public_id = meta
-        .tenant(tenant)
-        .map(|t| t.public_id.as_str().to_string())
-        .unwrap_or_else(|| {
-            if tenant.0 == 0 {
-                "0".to_string()
-            } else {
-                id::tenant_public_id(tenant, app.cfg.hash_length)
-                    .as_str()
-                    .to_string()
-            }
-        });
     let (inbound, outbound, updated_at) = match meta.limits(tenant) {
         Some(limits) => (
             limits.inbound_per_second,
@@ -229,7 +217,7 @@ async fn get_limits(State(app): State<AppState>, Path(id): Path<String>) -> Resp
         None => (-1, -1, "0001-01-01T00:00:00Z".to_string()),
     };
     Json(LimitsView {
-        tenant_id: public_id,
+        tenant_id: tenant.0,
         inbound_per_second: inbound,
         outbound_per_second: outbound,
         updated_at,
@@ -255,7 +243,7 @@ async fn set_limits(
         .await
     {
         Ok(ApplyOutcome::Limits(limits)) => Json(LimitsView {
-            tenant_id: tenant.public_id.as_str().to_string(),
+            tenant_id: tenant.id.0,
             inbound_per_second: limits.inbound_per_second,
             outbound_per_second: limits.outbound_per_second,
             updated_at: limits.updated_at,
@@ -306,7 +294,7 @@ async fn create_key(
             StatusCode::CREATED,
             Json(KeyView {
                 id: key.public_id.as_str().to_string(),
-                tenant_id: tenant.public_id.as_str().to_string(),
+                tenant_id: tenant.id.0,
                 name: key.name,
                 secret_key: key.secret,
                 permission: key.permission.to_json(),
@@ -380,7 +368,7 @@ async fn list_tenants(State(app): State<AppState>, Query(q): Query<PageQuery>) -
         tenants: slice
             .into_iter()
             .map(|t| TenantView {
-                id: t.public_id.as_str().to_string(),
+                id: t.id.0,
                 status: t.status,
                 created_at: t.created_at,
             })
@@ -404,21 +392,15 @@ async fn list_keys(State(app): State<AppState>, Path(id): Path<String>) -> Respo
     Json(KeyListView {
         keys: keys
             .into_iter()
-            .map(|key| {
-                let tenant_public = snap
-                    .tenant(tenant)
-                    .map(|t| t.public_id.as_str().to_string())
-                    .unwrap_or_else(|| id.clone());
-                KeyView {
-                    id: key.public_id.as_str().to_string(),
-                    tenant_id: tenant_public,
-                    name: key.name,
-                    secret_key: key.secret,
-                    permission: key.permission.to_json(),
-                    status: key.status.as_str().to_string(),
-                    expires_at: key.expires_at,
-                    created_at: key.created_at,
-                }
+            .map(|key| KeyView {
+                id: key.public_id.as_str().to_string(),
+                tenant_id: tenant.0,
+                name: key.name,
+                secret_key: key.secret,
+                permission: key.permission.to_json(),
+                status: key.status.as_str().to_string(),
+                expires_at: key.expires_at,
+                created_at: key.created_at,
             })
             .collect(),
     })
@@ -479,7 +461,7 @@ async fn update_key(
     {
         Ok(ApplyOutcome::Key(key)) => Json(KeyView {
             id: key.public_id.as_str().to_string(),
-            tenant_id: tenant.public_id.as_str().to_string(),
+            tenant_id: tenant.id.0,
             name: key.name,
             secret_key: key.secret,
             permission: key.permission.to_json(),
@@ -538,7 +520,7 @@ async fn delete_tenant(State(app): State<AppState>, Path(id): Path<String>) -> R
             StatusCode::ACCEPTED,
             Json(json!({
                 "status": "deleting",
-                "tenant_id": tenant.public_id.as_str(),
+                "tenant_id": tenant.id.0,
             })),
         )
             .into_response(),
@@ -732,7 +714,7 @@ async fn list_workers(State(app): State<AppState>, Path(id): Path<String>) -> Re
                 .map(|w| {
                     json!({
                         "id": w.id.as_str(),
-                        "tenant_id": tenant.public_id.as_str(),
+                        "tenant_id": tenant.id.0,
                         "name": w.name,
                         "queues": w.queues,
                         "last_seen_at": ms_to_rfc3339(w.last_seen_ms),
@@ -874,7 +856,7 @@ async fn get_stats(State(app): State<AppState>, Path(id): Path<String>) -> Respo
         return missing_or_invalid(&app.meta, &id);
     };
     Json(StatsView {
-        tenant_id: tenant.public_id.as_str().to_string(),
+        tenant_id: tenant.id.0,
         instance_id: app.instance_id.as_str().to_string(),
         stats: app.telemetry.snapshot(tenant.id),
         collected_at: crate::raft::meta_sm::now_rfc3339(),
@@ -882,7 +864,7 @@ async fn get_stats(State(app): State<AppState>, Path(id): Path<String>) -> Respo
     .into_response()
 }
 
-fn resolve_create_id(app: &AppState, id: FlexibleId) -> Result<TenantId, Response> {
+fn resolve_create_id(_app: &AppState, id: FlexibleId) -> Result<TenantId, Response> {
     match id {
         FlexibleId::Int(n) => {
             if n < 0 {
@@ -892,24 +874,13 @@ fn resolve_create_id(app: &AppState, id: FlexibleId) -> Result<TenantId, Respons
             }
         }
         FlexibleId::Str(raw) => {
-            if raw == "0" {
-                return Ok(TenantId(0));
-            }
-            let snap = app.meta.load();
-            if let Some(tenant) = snap.tenant_by_public(&raw) {
-                return Ok(tenant.id);
-            }
-            id::parse_tenant_public_id(&raw, app.cfg.hash_length)
-                .map_err(|_| bad_request("invalid tenant id"))
+            id::parse_tenant_id_str(&raw).map_err(|_| bad_request("invalid tenant id"))
         }
     }
 }
 
-fn resolve_tenant(meta: &MetaStore, raw: &str) -> Option<TenantId> {
-    if raw == "0" {
-        return Some(TenantId(0));
-    }
-    meta.load().tenant_by_public(raw).map(|t| t.id)
+fn resolve_tenant(_meta: &MetaStore, raw: &str) -> Option<TenantId> {
+    id::parse_tenant_id_str(raw).ok()
 }
 
 fn resolve_existing(meta: &MetaStore, raw: &str) -> Option<crate::raft::meta_sm::Tenant> {
