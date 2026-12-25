@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
-use rand::RngCore;
+use rand::Rng;
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 

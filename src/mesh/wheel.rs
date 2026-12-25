@@ -62,7 +62,7 @@ impl TimingWheel {
 mod tests {
     use super::*;
     use rand::rngs::StdRng;
-    use rand::{Rng, SeedableRng};
+    use rand::{RngExt, SeedableRng};
 
     #[test]
     fn hundred_k_timers_fire_within_one_tick() {

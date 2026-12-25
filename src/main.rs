@@ -10,7 +10,9 @@ mod raft;
 
 use std::net::SocketAddr;
 
-use config::Config;
+use config::{ClusterMode, Config};
+use mesh::{spawn_mesh, MeshHandle, MeshTls};
+use std::sync::Arc;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
@@ -26,7 +28,21 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let queue_store = raft::node::start_queue_group(&cfg.data_dir, cfg.fsync).await?;
     let queues = queue::service::QueueService::new(queue_store);
     queues.spawn_wheel();
-    let state = api::AppState::new(cfg, meta, queues);
+
+    let mesh: Option<MeshHandle> = if let Some(mesh_cfg) = cfg.mesh.clone() {
+        let tls = Arc::new(
+            MeshTls::load_or_generate(&cfg.data_dir, mesh_cfg.tls_insecure)
+                .map_err(|e| format!("mesh tls: {e}"))?,
+        );
+        Some(spawn_mesh(mesh_cfg, tls))
+    } else {
+        if cfg.cluster_mode == ClusterMode::Cluster {
+            return Err("CLUSTER_MODE=cluster requires NODE_ID and mesh config".into());
+        }
+        None
+    };
+
+    let state = api::AppState::new(cfg, meta, queues, mesh);
     let control = tokio::net::TcpListener::bind(addr(state.cfg.port_control)).await?;
     let rest = tokio::net::TcpListener::bind(addr(state.cfg.port_rest)).await?;
     let websocket = tokio::net::TcpListener::bind(addr(state.cfg.port_websocket)).await?;
