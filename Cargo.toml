@@ -31,7 +31,7 @@ sha2 = "0.10"
 jsonwebtoken = "9"
 foca = { version = "2", features = ["std", "postcard-codec"] }
 xxhash-rust = { version = "0.8", features = ["xxh64"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 tokio-rustls = "0.26"
 rcgen = "0.13"
 rustls-pemfile = "2"

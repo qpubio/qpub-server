@@ -5,8 +5,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use rcgen::{CertifiedKey, DnType, KeyPair};
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::CertificateDer;
-use rustls::{ClientConfig, RootCertStore, ServerConfig};
+use rustls::{ClientConfig, RootCertStore, ServerConfig, SignatureScheme};
 use tokio_rustls::TlsAcceptor;
 
 pub struct MeshTls {
@@ -19,7 +20,7 @@ impl MeshTls {
         data_dir: &Path,
         insecure: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let crypto = mesh_crypto_provider();
         let dir = data_dir.join("mesh-tls");
         fs::create_dir_all(&dir)?;
         let cert_path = dir.join("cert.pem");
@@ -44,15 +45,17 @@ impl MeshTls {
         let key = rustls_pemfile::private_key(&mut key_pem.as_bytes())?
             .ok_or("missing private key in mesh-tls/key.pem")?;
 
-        let server = ServerConfig::builder()
+        let server = ServerConfig::builder_with_provider(crypto.clone())
+            .with_safe_default_protocol_versions()?
             .with_no_client_auth()
             .with_single_cert(certs.clone(), key)?;
         let server = Arc::new(server);
 
         let client = if insecure {
-            let cfg = ClientConfig::builder()
+            let cfg = ClientConfig::builder_with_provider(crypto.clone())
+                .with_safe_default_protocol_versions()?
                 .dangerous()
-                .with_custom_certificate_verifier(Arc::new(SkipServerVerify))
+                .with_custom_certificate_verifier(Arc::new(SkipServerVerify::new(&crypto)))
                 .with_no_client_auth();
             Arc::new(cfg)
         } else {
@@ -60,7 +63,8 @@ impl MeshTls {
             for c in &certs {
                 roots.add(c.clone())?;
             }
-            let cfg = ClientConfig::builder()
+            let cfg = ClientConfig::builder_with_provider(crypto)
+                .with_safe_default_protocol_versions()?
                 .with_root_certificates(roots)
                 .with_no_client_auth();
             Arc::new(cfg)
@@ -72,6 +76,10 @@ impl MeshTls {
     pub fn server_acceptor(&self) -> TlsAcceptor {
         TlsAcceptor::from(Arc::clone(&self.server))
     }
+}
+
+fn mesh_crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 fn generate_cert() -> Result<CertifiedKey, rcgen::Error> {
@@ -90,7 +98,17 @@ fn generate_cert() -> Result<CertifiedKey, rcgen::Error> {
 }
 
 #[derive(Debug)]
-struct SkipServerVerify;
+struct SkipServerVerify {
+    schemes: Vec<SignatureScheme>,
+}
+
+impl SkipServerVerify {
+    fn new(crypto: &CryptoProvider) -> Self {
+        Self {
+            schemes: crypto.signature_verification_algorithms.supported_schemes(),
+        }
+    }
+}
 
 impl rustls::client::danger::ServerCertVerifier for SkipServerVerify {
     fn verify_server_cert(
@@ -122,9 +140,7 @@ impl rustls::client::danger::ServerCertVerifier for SkipServerVerify {
         Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
     }
 
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider()
-            .signature_verification_algorithms
-            .supported_schemes()
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.schemes.clone()
     }
 }
