@@ -1,5 +1,3 @@
-//! Per-tenant subscription trie. One mutex owns the trie and its generation cache.
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -31,7 +29,6 @@ struct Record {
 struct TenantPartition {
     generation: u64,
     root: Node,
-    /// Subject -> (generation, matching connections). A stale generation misses.
     cache: HashMap<String, (u64, Vec<ConnIdx>)>,
 }
 
@@ -43,7 +40,6 @@ struct Inner {
     ids: UlidGenerator,
 }
 
-/// Subscription index partitioned by tenant.
 pub struct Sublist {
     inner: Mutex<Inner>,
 }
@@ -161,7 +157,7 @@ impl Sublist {
         counts.into_iter().collect()
     }
 
-    #[allow(dead_code)] // unit tests assert the generation bump
+    #[cfg(test)]
     pub fn generation(&self, tenant: TenantId) -> u64 {
         self.inner
             .lock()
@@ -172,8 +168,7 @@ impl Sublist {
             .unwrap_or(0)
     }
 
-    /// Generation stamped on the cached match for `subject`, if any.
-    #[allow(dead_code)] // unit tests read the stale cache stamp
+    #[cfg(test)]
     pub fn cache_generation(&self, tenant: TenantId, subject: &str) -> Option<u64> {
         self.inner
             .lock()

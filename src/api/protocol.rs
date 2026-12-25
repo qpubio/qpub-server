@@ -1,5 +1,3 @@
-//! WebSocket JSON frames. Numbers match `internal/domain/messaging/protocol`.
-
 use bytes::Bytes;
 use serde_json::{json, Value};
 

@@ -1,5 +1,3 @@
-//! Control API for tenants, limits, keys, and stats.
-
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;

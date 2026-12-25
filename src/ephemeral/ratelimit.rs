@@ -1,5 +1,3 @@
-//! Per-tenant token buckets. Unlimited limits return before any atomic op.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};

@@ -1,5 +1,3 @@
-//! HTTP surfaces. Each listener has its own router.
-
 mod control;
 pub mod protocol;
 mod rest;

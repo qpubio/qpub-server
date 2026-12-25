@@ -1,5 +1,3 @@
-//! In-process publish and subscribe. One tenant never sees another's channels.
-
 mod conn;
 mod router;
 mod sublist;

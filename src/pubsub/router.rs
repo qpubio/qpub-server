@@ -1,5 +1,3 @@
-//! Fan-out. The sublist lock is not held while a connection queue is touched.
-
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -109,7 +107,6 @@ impl Hub {
         }
     }
 
-    /// Handles one text frame to completion before the caller reads the next.
     pub fn handle_text(&self, idx: ConnIdx, text: &str) {
         if let Some(session) = self.session(idx) {
             session.touch_recv(text.len());

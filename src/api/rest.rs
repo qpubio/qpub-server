@@ -1,5 +1,3 @@
-//! Product REST API (`:8111`, `/v1`).
-
 use std::time::Duration;
 
 use axum::body::Bytes;

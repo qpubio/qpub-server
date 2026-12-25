@@ -1,5 +1,3 @@
-//! Per-tenant counters for the control stats route.
-
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -36,14 +34,12 @@ impl Telemetry {
             .clone()
     }
 
-    /// One accepted publish. `payload_bytes` is the inbound text frame.
     pub fn record_publish(&self, tenant: TenantId, payload_bytes: i64) {
         let row = self.row(tenant);
         row.msg_in.fetch_add(1, Ordering::Relaxed);
         row.bw_in.fetch_add(payload_bytes, Ordering::Relaxed);
     }
 
-    /// One delivered action-10 frame.
     pub fn record_delivery(&self, tenant: TenantId, frame_bytes: i64) {
         let row = self.row(tenant);
         row.msg_out.fetch_add(1, Ordering::Relaxed);
@@ -83,7 +79,6 @@ impl Telemetry {
         stats
     }
 
-    /// Swap accumulating counters to zero. Gauges stay.
     pub fn harvest(&self) -> Vec<(TenantId, BTreeMap<String, i64>)> {
         let tenants = self.tenants.lock().expect("telemetry");
         tenants

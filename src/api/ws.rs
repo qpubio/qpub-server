@@ -1,5 +1,3 @@
-//! WebSocket probe. Frames on one socket are handled in arrival order.
-
 use std::net::SocketAddr;
 use std::sync::atomic::AtomicI64;
 use std::sync::Arc;
@@ -178,7 +176,6 @@ async fn handle(
         session.connection_id.as_str(),
         &session.alias,
     ));
-    // One task owns the socket, so a write cannot lose its waker to a concurrent read.
     let loop_out = out.clone();
     let loop_app = app.clone();
     let join =
@@ -200,7 +197,6 @@ async fn connection_loop(
         if out.is_disconnected() {
             break;
         }
-        // Coalesce: write every frame already queued before reading the next one.
         match rx.try_recv() {
             Ok(item) => {
                 let nbytes = outbound_text_len(&item);
@@ -245,7 +241,6 @@ async fn connection_loop(
             }
             Event::In(Some(Ok(Message::Text(text)))) => {
                 app.hub.handle_text(idx, text.as_str());
-                // Subscribers write this frame before the next one is applied.
                 tokio::task::yield_now().await;
             }
             Event::In(Some(Ok(Message::Ping(payload)))) => out.enqueue_pong(payload.to_vec()),

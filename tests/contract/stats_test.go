@@ -18,9 +18,6 @@ func TestGETStatsAfterPublishDoesNotReset(t *testing.T) {
 		mustStatus(t, status, body, http.StatusCreated)
 	}
 	publish(1)
-	// Go's Redis snapshot creates accumulating keys on the first tick and
-	// treats a missing key as a harvest reset, so the first publish can land
-	// as zero. A second publish after that tick is visible on GET.
 	time.Sleep(700 * time.Millisecond)
 	publish(2)
 
