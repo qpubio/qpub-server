@@ -1,9 +1,11 @@
 //! WebSocket probe. Frames on one socket are handled in arrival order.
 
+use std::net::SocketAddr;
+use std::sync::atomic::AtomicI64;
 use std::sync::Arc;
 
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
+use axum::extract::{ConnectInfo, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -44,13 +46,19 @@ struct Authed {
 
 async fn v1(
     State(app): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Query(query): Query<WsQuery>,
     ws: WebSocketUpgrade,
 ) -> Response {
+    let user_agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
     match authenticate(&app, &headers, &query) {
         Ok(authed) => ws
-            .on_upgrade(move |socket| handle(socket, app, authed))
+            .on_upgrade(move |socket| handle(socket, app, authed, addr.to_string(), user_agent))
             .into_response(),
         Err(response) => response,
     }
@@ -137,14 +145,30 @@ fn unauthorized() -> Response {
         .into_response()
 }
 
-async fn handle(socket: WebSocket, app: AppState, authed: Authed) {
+async fn handle(
+    socket: WebSocket,
+    app: AppState,
+    authed: Authed,
+    remote_addr: String,
+    user_agent: String,
+) {
     let out = ConnOut::new();
+    let now = crate::raft::meta_sm::now_rfc3339();
     let session = Arc::new(Session {
         tenant: authed.tenant,
         permission: authed.permission,
         alias: authed.alias,
         connection_id: app.hub.next_id(),
         out: out.clone(),
+        remote_addr,
+        user_agent,
+        created_at: now,
+        last_recv_ms: AtomicI64::new(0),
+        last_sent_ms: AtomicI64::new(0),
+        messages_sent: AtomicI64::new(0),
+        messages_recv: AtomicI64::new(0),
+        bytes_sent: AtomicI64::new(0),
+        bytes_recv: AtomicI64::new(0),
     });
     let idx = app.hub.register(session.clone());
     let Some(rx) = out.take_receiver() else {
@@ -179,9 +203,13 @@ async fn connection_loop(
         // Coalesce: write every frame already queued before reading the next one.
         match rx.try_recv() {
             Ok(item) => {
+                let nbytes = outbound_text_len(&item);
                 if !send_outbound(&mut socket, &out, item).await {
                     out.disconnect();
                     break;
+                }
+                if let Some(n) = nbytes {
+                    app.hub.touch_sent(idx, n);
                 }
                 continue;
             }
@@ -206,9 +234,13 @@ async fn connection_loop(
             Event::Closed => break,
             Event::Out(None) => break,
             Event::Out(Some(item)) => {
+                let nbytes = outbound_text_len(&item);
                 if !send_outbound(&mut socket, &out, item).await {
                     out.disconnect();
                     break;
+                }
+                if let Some(n) = nbytes {
+                    app.hub.touch_sent(idx, n);
                 }
             }
             Event::In(Some(Ok(Message::Text(text)))) => {
@@ -222,6 +254,13 @@ async fn connection_loop(
             }
             Event::In(Some(Ok(_))) => {}
         }
+    }
+}
+
+fn outbound_text_len(item: &Outbound) -> Option<usize> {
+    match item {
+        Outbound::Text(bytes) => Some(bytes.len()),
+        Outbound::Pong(_) => None,
     }
 }
 

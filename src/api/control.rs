@@ -48,11 +48,15 @@ pub fn router(state: AppState) -> Router {
             put(update_key).delete(delete_key),
         )
         .route("/tenants/{id}/stats", get(get_stats))
+        .route("/tenants/{id}/connections", get(list_connections))
+        .route("/tenants/{id}/channels", get(list_channels))
+        .route("/stats/harvest", post(harvest_stats))
         .route(
             "/tenants/{id}/queues/{queue_name}/jobs/counts",
             get(get_job_counts),
         )
         .route("/metrics", get(get_metrics))
+        .route("/server", get(get_server))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_control_token,
@@ -824,6 +828,137 @@ async fn get_job_counts(
     }
 }
 
+async fn get_server(State(app): State<AppState>) -> Response {
+    let vm_name = std::env::var("VM_NAME").unwrap_or_else(|_| "core-d-us1a-api-01".into());
+    let server_id = format!("{vm_name}.{}", app.instance_id.as_str());
+    Json(json!({
+        "instance_id": app.instance_id.as_str(),
+        "server_id": server_id,
+        "vm_name": vm_name,
+        "version": env!("CARGO_PKG_VERSION"),
+        "started_at": app.started_at,
+        "uptime_sec": app.started.elapsed().as_secs() as i64,
+    }))
+    .into_response()
+}
+
+async fn harvest_stats(State(app): State<AppState>) -> Response {
+    let tenants: Vec<Value> = app
+        .telemetry
+        .harvest()
+        .into_iter()
+        .map(|(id, stats)| {
+            json!({
+                "tenant_id": id.0,
+                "stats": stats,
+            })
+        })
+        .collect();
+    Json(json!({
+        "instance_id": app.instance_id.as_str(),
+        "collected_at": crate::raft::meta_sm::now_rfc3339(),
+        "tenants": tenants,
+    }))
+    .into_response()
+}
+
+async fn list_connections(
+    State(app): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<PageQuery>,
+) -> Response {
+    let Some(tenant) = resolve_existing(&app.meta, &id) else {
+        return missing_or_invalid(&app.meta, &id);
+    };
+    let page = q.page.max(1);
+    let per_page = q.per_page.clamp(1, 100);
+    let all = app.hub.list_connections(tenant.id);
+    let total = all.len();
+    let start = (page - 1) * per_page;
+    let slice = all.into_iter().skip(start).take(per_page);
+    let connections: Vec<Value> = slice
+        .map(|session| {
+            let mut item = json!({
+                "id": session.connection_id.as_str(),
+                "tenant_id": tenant.id.0,
+                "remote_addr": session.remote_addr,
+                "user_agent": session.user_agent,
+                "state": "open",
+                "created_at": session.created_at,
+                "last_recv_at": crate::pubsub::ms_rfc3339(session.last_recv_ms.load(std::sync::atomic::Ordering::Relaxed)),
+                "last_sent_at": crate::pubsub::ms_rfc3339(session.last_sent_ms.load(std::sync::atomic::Ordering::Relaxed)),
+                "messages_sent": session.messages_sent.load(std::sync::atomic::Ordering::Relaxed),
+                "messages_recv": session.messages_recv.load(std::sync::atomic::Ordering::Relaxed),
+                "bytes_sent": session.bytes_sent.load(std::sync::atomic::Ordering::Relaxed),
+                "bytes_recv": session.bytes_recv.load(std::sync::atomic::Ordering::Relaxed),
+            });
+            if !session.alias.is_empty() {
+                item["alias"] = json!(session.alias);
+            }
+            item
+        })
+        .collect();
+    Json(json!({
+        "connections": connections,
+        "pagination": page_json(total, per_page, page),
+    }))
+    .into_response()
+}
+
+async fn list_channels(
+    State(app): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<PageQuery>,
+) -> Response {
+    let Some(tenant) = resolve_existing(&app.meta, &id) else {
+        return missing_or_invalid(&app.meta, &id);
+    };
+    let page = q.page.max(1);
+    let per_page = q.per_page.clamp(1, 100);
+    let all = app.hub.list_channels(tenant.id);
+    let total = all.len();
+    let start = (page - 1) * per_page;
+    let channels: Vec<Value> = all
+        .into_iter()
+        .skip(start)
+        .take(per_page)
+        .map(|(name, local)| {
+            json!({
+                "name": name,
+                "tenant_id": tenant.id.0,
+                "local_subscriptions": local,
+                "is_active": local > 0,
+            })
+        })
+        .collect();
+    Json(json!({
+        "channels": channels,
+        "pagination": page_json(total, per_page, page),
+    }))
+    .into_response()
+}
+
+fn page_json(total: usize, per_page: usize, current_page: usize) -> Value {
+    let last_page = if total == 0 {
+        0
+    } else {
+        total.div_ceil(per_page)
+    };
+    let mut page = json!({
+        "total": total,
+        "per_page": per_page,
+        "current_page": current_page,
+        "last_page": last_page,
+    });
+    if current_page < last_page {
+        page["next_page"] = json!(current_page + 1);
+    }
+    if current_page > 1 {
+        page["prev_page"] = json!(current_page - 1);
+    }
+    page
+}
+
 async fn get_metrics(State(app): State<AppState>) -> Response {
     let snap = app.meta.load();
     let tenant_count = snap.list_tenants().len() as i64;
@@ -831,15 +966,7 @@ async fn get_metrics(State(app): State<AppState>) -> Response {
     let (syncs_g1, proposals_g1) = app.queues.store_metrics();
     let syncs = syncs_g0 + syncs_g1;
     let proposals = proposals_g0 + proposals_g1;
-    let mut stats: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
-    stats.insert("conn".into(), 0);
-    stats.insert("chan".into(), 0);
-    stats.insert("sub".into(), 0);
-    stats.insert("msg:in".into(), 0);
-    stats.insert("msg:out".into(), 0);
-    stats.insert("msg:drop".into(), 0);
-    stats.insert("bw:in".into(), 0);
-    stats.insert("bw:out".into(), 0);
+    let mut stats = app.telemetry.rollup();
     stats.insert("raft_log_syncs".into(), syncs as i64);
     stats.insert("raft_proposals".into(), proposals as i64);
     Json(serde_json::json!({

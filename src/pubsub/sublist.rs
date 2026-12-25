@@ -61,7 +61,7 @@ impl Sublist {
         }
     }
 
-    pub fn subscribe(&self, tenant: TenantId, conn: ConnIdx, pattern: &str) -> Ulid {
+    pub fn subscribe_new(&self, tenant: TenantId, conn: ConnIdx, pattern: &str) -> (Ulid, bool) {
         let mut inner = self.inner.lock().expect("sublist");
         if let Some(existing) =
             tenant_partition_find(&inner.records, &inner.by_conn, tenant, conn, pattern)
@@ -69,7 +69,7 @@ impl Sublist {
             if let Some(state) = inner.tenants.get_mut(&tenant) {
                 state.generation = state.generation.saturating_add(1);
             }
-            return existing;
+            return (existing, false);
         }
         let key = inner.next_key;
         inner.next_key += 1;
@@ -93,7 +93,7 @@ impl Sublist {
                 id: id.clone(),
             },
         );
-        id
+        (id, true)
     }
 
     pub fn unsubscribe(&self, tenant: TenantId, conn: ConnIdx, pattern: &str) -> Option<Ulid> {
@@ -135,6 +135,30 @@ impl Sublist {
             .cache
             .insert(subject.to_string(), (gen, hits.clone()));
         hits
+    }
+
+    pub fn live_counts(&self, tenant: TenantId) -> (i64, i64) {
+        let inner = self.inner.lock().expect("sublist");
+        let mut chans = std::collections::BTreeSet::new();
+        let mut subs = 0i64;
+        for rec in inner.records.values() {
+            if rec.tenant == tenant {
+                subs += 1;
+                chans.insert(rec.pattern.clone());
+            }
+        }
+        (chans.len() as i64, subs)
+    }
+
+    pub fn list_channels(&self, tenant: TenantId) -> Vec<(String, i64)> {
+        let inner = self.inner.lock().expect("sublist");
+        let mut counts: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+        for rec in inner.records.values() {
+            if rec.tenant == tenant {
+                *counts.entry(rec.pattern.clone()).or_insert(0) += 1;
+            }
+        }
+        counts.into_iter().collect()
     }
 
     #[allow(dead_code)] // unit tests assert the generation bump
@@ -282,10 +306,10 @@ mod tests {
         let list = Sublist::new();
         let a = TenantId(1);
         let b = TenantId(2);
-        list.subscribe(a, idx(1), "foo.bar");
-        list.subscribe(a, idx(2), "foo.*");
-        list.subscribe(a, idx(3), "foo.>");
-        list.subscribe(b, idx(9), "foo.bar");
+        list.subscribe_new(a, idx(1), "foo.bar");
+        list.subscribe_new(a, idx(2), "foo.*");
+        list.subscribe_new(a, idx(3), "foo.>");
+        list.subscribe_new(b, idx(9), "foo.bar");
 
         let exact = list.matches(a, "foo.bar");
         assert!(exact.contains(&idx(1)));
@@ -307,7 +331,7 @@ mod tests {
         let list = Sublist::new();
         let tenant = TenantId(4);
         assert_eq!(list.generation(tenant), 0);
-        list.subscribe(tenant, idx(1), "news");
+        list.subscribe_new(tenant, idx(1), "news");
         assert_eq!(list.generation(tenant), 1);
         assert_eq!(list.matches(tenant, "news"), vec![idx(1)]);
         let stamped = list.cache_generation(tenant, "news").unwrap();

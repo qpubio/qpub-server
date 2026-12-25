@@ -7,6 +7,7 @@ pub const ERR_INVALID_MESSAGE: i64 = 40001;
 pub const ERR_INVALID_ACTION: i64 = 40002;
 pub const ERR_FORBIDDEN: i64 = 40300;
 pub const ERR_SUBSCRIPTION_CLOSED: i64 = 40401;
+pub const ERR_RATE_LIMITED: i64 = 42900;
 
 pub fn connected(connection_id: &str, alias: &str) -> Bytes {
     frame(json!({

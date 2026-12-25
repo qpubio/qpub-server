@@ -43,7 +43,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tokio::try_join!(
         axum::serve(control, api::control_router(state.clone())),
         axum::serve(rest, api::rest_router(state.clone())),
-        axum::serve(websocket, api::ws_router(state)),
+        axum::serve(
+            websocket,
+            api::ws_router(state).into_make_service_with_connect_info::<SocketAddr>(),
+        ),
     )?;
     Ok(())
 }
