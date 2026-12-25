@@ -11,6 +11,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_qpub-server");
 struct Node {
     _child: Child,
     control_port: u16,
+    ws_port: u16,
     /// Keeps per-node `DATA_DIR` on disk until the process exits.
     _data_dir: tempfile::TempDir,
 }
@@ -52,7 +53,42 @@ impl Node {
         Self {
             _child: child,
             control_port: control,
+            ws_port: ws,
             _data_dir: data_dir,
+        }
+    }
+
+    fn spawn_reusing_data(
+        name: &str,
+        control: u16,
+        rest: u16,
+        ws: u16,
+        mesh_tcp: u16,
+        mesh_udp: u16,
+        seeds: &str,
+        data_dir: &std::path::Path,
+    ) -> Self {
+        let child = Command::new(BIN)
+            .env("CLUSTER_MODE", "cluster")
+            .env("NODE_ID", name)
+            .env("SEEDS", seeds)
+            .env("PORT_CONTROL_API", control.to_string())
+            .env("PORT_REST_API", rest.to_string())
+            .env("PORT_WEBSOCKET", ws.to_string())
+            .env("PORT_MESH_TCP", mesh_tcp.to_string())
+            .env("PORT_MESH_UDP", mesh_udp.to_string())
+            .env("MESH_TLS_INSECURE", "1")
+            .env("DATA_DIR", data_dir)
+            .env("CONTROL_API_TOKEN", "")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn node");
+        Self {
+            _child: child,
+            control_port: control,
+            ws_port: ws,
+            _data_dir: tempfile::tempdir().expect("placeholder"),
         }
     }
 
@@ -265,8 +301,8 @@ fn cross_node_pubsub_ten_k() {
     wait_alive(n1.control_port, 2, Duration::from_secs(15));
 
     let auth_n1 = provision_tenant(n1.control_port, 9001);
-    let auth_n2 = provision_tenant(n2.control_port, 9001);
-    std::thread::sleep(Duration::from_millis(600));
+    wait_applied_at_least(n2.control_port, 1, Duration::from_secs(30));
+    let auth_n2 = auth_n1.clone();
 
     let received = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     let received_sub = std::sync::Arc::clone(&received);
@@ -393,7 +429,8 @@ fn swim_down_drops_remote_interest_within_two_seconds() {
     wait_alive(n1.control_port, 2, Duration::from_secs(15));
 
     let auth_n1 = provision_tenant(n1.control_port, 9003);
-    let auth_n2 = provision_tenant(n2.control_port, 9003);
+    wait_applied_at_least(n2.control_port, 1, Duration::from_secs(30));
+    let auth_n2 = auth_n1.clone();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -443,4 +480,314 @@ fn swim_down_drops_remote_interest_within_two_seconds() {
     std::thread::sleep(Duration::from_millis(100));
     let after = mesh_op_msg_sent_total(n1.control_port);
     assert_eq!(after, baseline, "OP_MSG after peer down");
+}
+
+fn server_doc(control_port: u16) -> Value {
+    let url = format!("http://127.0.0.1:{control_port}/control/v1/server");
+    reqwest::blocking::get(&url)
+        .expect("server")
+        .json()
+        .expect("server json")
+}
+
+fn group0_applied_index(control_port: u16) -> u64 {
+    server_doc(control_port)
+        .get("group0_applied_index")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0)
+}
+
+fn create_key_only(control_port: u16, tenant_id: i64) -> (String, String, u64) {
+    let base = format!("http://127.0.0.1:{control_port}");
+    let client = reqwest::blocking::Client::new();
+    let path = if tenant_id < 0 {
+        tenant_id.to_string()
+    } else {
+        format!("{:020}", tenant_id)
+    };
+    let key: Value = client
+        .post(format!("{base}/control/v1/tenants/{path}/keys"))
+        .json(&serde_json::json!({
+            "name": "p11-repl",
+            "permission": { "*": ["*"] },
+        }))
+        .send()
+        .expect("key")
+        .json()
+        .expect("key json");
+    let index = group0_applied_index(control_port);
+    (
+        key["id"].as_str().expect("key id").to_string(),
+        key["secret_key"].as_str().expect("secret").to_string(),
+        index,
+    )
+}
+
+fn create_tenant_and_key(control_port: u16, tenant_id: i64) -> (String, String, u64) {
+    let base = format!("http://127.0.0.1:{control_port}");
+    let client = reqwest::blocking::Client::new();
+    let path = if tenant_id < 0 {
+        tenant_id.to_string()
+    } else {
+        format!("{:020}", tenant_id)
+    };
+    client
+        .post(format!("{base}/control/v1/tenants"))
+        .json(&serde_json::json!({ "id": tenant_id }))
+        .send()
+        .expect("tenant")
+        .error_for_status()
+        .expect("tenant ok");
+    client
+        .put(format!("{base}/control/v1/tenants/{path}/limits"))
+        .json(&serde_json::json!({
+            "inbound_per_second": -1,
+            "outbound_per_second": -1,
+        }))
+        .send()
+        .expect("limits")
+        .error_for_status()
+        .expect("limits ok");
+    let key: Value = client
+        .post(format!("{base}/control/v1/tenants/{path}/keys"))
+        .json(&serde_json::json!({
+            "name": "p11-repl",
+            "permission": { "*": ["*"] },
+        }))
+        .send()
+        .expect("key")
+        .json()
+        .expect("key json");
+    let index = group0_applied_index(control_port);
+    (
+        key["id"].as_str().expect("key id").to_string(),
+        key["secret_key"].as_str().expect("secret").to_string(),
+        index,
+    )
+}
+
+fn wait_meta_warm_cluster(control_port: u16, timeout: Duration) {
+    let start = Instant::now();
+    loop {
+        if group0_applied_index(control_port) >= 1 {
+            return;
+        }
+        if start.elapsed() > timeout {
+            panic!("timeout warming meta on :{control_port}");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn wait_group0_leader(control_port: u16, timeout: Duration) {
+    let start = Instant::now();
+    loop {
+        if server_doc(control_port)
+            .get("group0_leader_raft_id")
+            .and_then(|v| v.as_u64())
+            .is_some_and(|id| id > 0)
+        {
+            return;
+        }
+        if start.elapsed() > timeout {
+            panic!("timeout waiting for group0 leader on :{control_port}");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn wait_applied_at_least(control_port: u16, min_index: u64, timeout: Duration) {
+    let start = Instant::now();
+    loop {
+        if group0_applied_index(control_port) >= min_index {
+            return;
+        }
+        if start.elapsed() > timeout {
+            panic!(
+                "timeout: :{control_port} applied={} want>={min_index}",
+                group0_applied_index(control_port)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn basic_auth_token(key_id: &str, secret: &str) -> String {
+    use base64::Engine;
+    let token = base64::engine::general_purpose::STANDARD.encode(format!("{key_id}:{secret}"));
+    format!("Basic {token}")
+}
+
+fn ws_connect_auth(ws_port: u16, auth: &str) -> bool {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("rt");
+    rt.block_on(async {
+        use futures_util::StreamExt;
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut req = format!("ws://127.0.0.1:{ws_port}/v1")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert(http::header::AUTHORIZATION, auth.parse().unwrap());
+        let Ok((mut ws, _)) = tokio_tungstenite::connect_async(req).await else {
+            return false;
+        };
+        matches!(
+            ws.next().await,
+            Some(Ok(tokio_tungstenite::tungstenite::Message::Text(_)))
+        )
+    })
+}
+
+#[test]
+fn p11_meta_replicates_key_for_ws_auth() {
+    let seed_n1 = "node-1@127.0.0.1:7552:7551";
+    let seed_all = format!("{seed_n1},node-2@127.0.0.1:7652:7651");
+    let n1 = Node::spawn("node-1", 7491, 7511, 7531, 7551, 7552, "");
+    n1.wait_healthy();
+    let n2 = Node::spawn("node-2", 7591, 7611, 7631, 7651, 7652, seed_n1);
+    n2.wait_healthy();
+    let n3 = Node::spawn("node-3", 7691, 7711, 7731, 7751, 7752, seed_all.as_str());
+    n3.wait_healthy();
+    wait_alive(n1.control_port, 3, Duration::from_secs(20));
+    wait_group0_leader(n1.control_port, Duration::from_secs(30));
+    wait_group0_leader(n2.control_port, Duration::from_secs(30));
+
+    create_tenant_and_key(n1.control_port, 7101);
+    wait_applied_at_least(n2.control_port, 1, Duration::from_secs(60));
+    let (kid, secret, idx) = create_key_only(n2.control_port, 7101);
+    wait_applied_at_least(n3.control_port, idx, Duration::from_secs(30));
+    let auth = basic_auth_token(&kid, &secret);
+    assert!(
+        ws_connect_auth(n3.ws_port, auth.as_str()),
+        "WS auth on node 3"
+    );
+}
+
+fn leader_control_port(nodes: &[(&Node, &str)]) -> Option<u16> {
+    for (node, _) in nodes {
+        let doc = server_doc(node.control_port);
+        let leader = doc.get("group0_leader_raft_id")?.as_u64()?;
+        let self_id = doc.get("group0_raft_id")?.as_u64()?;
+        if leader == self_id {
+            return Some(node.control_port);
+        }
+    }
+    None
+}
+
+#[test]
+fn p11_survives_group0_leader_kill() {
+    let seed_n1 = "node-1@127.0.0.1:7852:7851";
+    let seed_all = format!("{seed_n1},node-2@127.0.0.1:7952:7951");
+    let n1 = Node::spawn("node-1", 7791, 7811, 7831, 7851, 7852, "");
+    n1.wait_healthy();
+    let n2 = Node::spawn("node-2", 7891, 7911, 7931, 7951, 7952, seed_n1);
+    n2.wait_healthy();
+    let n3 = Node::spawn("node-3", 7991, 8011, 8031, 8051, 8052, seed_all.as_str());
+    n3.wait_healthy();
+    wait_alive(n1.control_port, 3, Duration::from_secs(20));
+    wait_meta_warm_cluster(n1.control_port, Duration::from_secs(45));
+    wait_meta_warm_cluster(n2.control_port, Duration::from_secs(45));
+    std::thread::sleep(Duration::from_secs(3));
+
+    let nodes = vec![(&n1, "node-1"), (&n2, "node-2"), (&n3, "node-3")];
+    let start = Instant::now();
+    let leader_port = loop {
+        if let Some(p) = leader_control_port(&nodes) {
+            break p;
+        }
+        if start.elapsed() > Duration::from_secs(30) {
+            panic!("no group0 leader elected");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+
+    let (killed_id, survivor_port) = if leader_port == n1.control_port {
+        std::process::Command::new("kill")
+            .args(["-9", &n1._child.id().to_string()])
+            .status()
+            .expect("kill");
+        ("node-1", n2.control_port)
+    } else if leader_port == n2.control_port {
+        std::process::Command::new("kill")
+            .args(["-9", &n2._child.id().to_string()])
+            .status()
+            .expect("kill");
+        ("node-2", n1.control_port)
+    } else {
+        std::process::Command::new("kill")
+            .args(["-9", &n3._child.id().to_string()])
+            .status()
+            .expect("kill");
+        ("node-3", n1.control_port)
+    };
+
+    wait_down(survivor_port, killed_id, Duration::from_secs(15));
+    wait_group0_leader(survivor_port, Duration::from_secs(90));
+    create_tenant_and_key(survivor_port, 7102);
+}
+
+#[test]
+fn p11_restarted_node_catches_up_applied_index() {
+    let seed_n1 = "node-1@127.0.0.1:8452:8451";
+    let seed_all = format!("{seed_n1},node-2@127.0.0.1:8552:8551");
+    let n1_data = tempfile::tempdir().expect("n1 data");
+    let mut n1 = Node::spawn_reusing_data(
+        "node-1",
+        8791,
+        8811,
+        8831,
+        8451,
+        8452,
+        "",
+        n1_data.path(),
+    );
+    n1.wait_healthy();
+    let n2 = Node::spawn("node-2", 8891, 8911, 8931, 8551, 8552, seed_n1);
+    n2.wait_healthy();
+    let n3 = Node::spawn("node-3", 8991, 9011, 9031, 8651, 8652, seed_all.as_str());
+    n3.wait_healthy();
+    wait_alive(n1.control_port, 3, Duration::from_secs(20));
+    wait_meta_warm_cluster(n1.control_port, Duration::from_secs(45));
+    wait_meta_warm_cluster(n2.control_port, Duration::from_secs(45));
+    wait_group0_leader(n1.control_port, Duration::from_secs(45));
+
+    let pid = n1._child.id();
+    std::process::Command::new("kill")
+        .args(["-9", &pid.to_string()])
+        .status()
+        .expect("kill");
+    let _ = n1._child.wait();
+    std::thread::sleep(Duration::from_secs(2));
+    create_tenant_and_key(n2.control_port, 7103);
+    let leader_idx = group0_applied_index(n2.control_port);
+
+    n1 = Node::spawn_reusing_data(
+        "node-1",
+        8791,
+        8811,
+        8831,
+        8451,
+        8452,
+        seed_n1,
+        n1_data.path(),
+    );
+    n1.wait_healthy();
+    wait_alive(n2.control_port, 2, Duration::from_secs(15));
+    wait_applied_at_least(n1.control_port, leader_idx, Duration::from_secs(120));
+    let start = Instant::now();
+    loop {
+        let a = group0_applied_index(n1.control_port);
+        let b = group0_applied_index(n2.control_port);
+        if a >= b {
+            return;
+        }
+        if start.elapsed() > Duration::from_secs(30) {
+            panic!("restarted applied={a} leader applied={b}");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
