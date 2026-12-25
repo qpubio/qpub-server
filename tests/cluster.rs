@@ -11,7 +11,8 @@ const BIN: &str = env!("CARGO_BIN_EXE_qpub-server");
 struct Node {
     _child: Child,
     control_port: u16,
-    data_dir: tempfile::TempDir,
+    /// Keeps per-node `DATA_DIR` on disk until the process exits.
+    _data_dir: tempfile::TempDir,
 }
 
 impl Node {
@@ -44,7 +45,7 @@ impl Node {
         Self {
             _child: child,
             control_port: control,
-            data_dir,
+            _data_dir: data_dir,
         }
     }
 
@@ -60,13 +61,6 @@ impl Node {
             std::thread::sleep(Duration::from_millis(50));
         }
         panic!("node on :{} not healthy", self.control_port);
-    }
-
-    fn server_json(&self) -> Value {
-        let url = format!("http://127.0.0.1:{}/control/v1/server", self.control_port);
-        let resp = reqwest::blocking::get(&url).expect("get server");
-        assert!(resp.status().is_success());
-        resp.json().expect("json")
     }
 }
 
