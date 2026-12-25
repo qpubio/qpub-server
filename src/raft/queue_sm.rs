@@ -1220,7 +1220,7 @@ mod tests {
     use super::*;
     use crate::id::UlidGenerator;
     use rand::rngs::StdRng;
-    use rand::{Rng, SeedableRng};
+    use rand::{RngExt, SeedableRng};
 
     fn replay(cmds: &[QueueCommand]) -> QueueState {
         let mut state = QueueState::new();

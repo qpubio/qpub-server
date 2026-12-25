@@ -1,6 +1,11 @@
-//! Process environment for the standalone server.
+//! Process environment for the standalone and cluster server.
 
+use std::net::IpAddr;
 use std::path::PathBuf;
+
+use std::net::SocketAddr;
+
+use crate::mesh::types::SeedSpec;
 
 /// How the fjall Raft log flushes to disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,9 +22,29 @@ pub struct TokenConfig {
     pub api_key_max_duration_secs: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClusterMode {
+    Standalone,
+    Cluster,
+}
+
+/// Mesh listeners and identity when `cluster_mode == Cluster`.
+#[derive(Clone, Debug)]
+pub struct MeshRuntimeConfig {
+    pub node_id: String,
+    pub bind_ip: IpAddr,
+    pub advertise_ip: IpAddr,
+    pub port_mesh_tcp: u16,
+    pub port_mesh_udp: u16,
+    pub seeds: Vec<SeedSpec>,
+    pub tls_insecure: bool,
+}
+
 /// Listener ports and the control-plane token.
 #[derive(Clone, Debug)]
 pub struct Config {
+    pub cluster_mode: ClusterMode,
+    pub mesh: Option<MeshRuntimeConfig>,
     pub port_control: u16,
     pub port_rest: u16,
     pub port_websocket: u16,
@@ -34,7 +59,44 @@ impl Config {
     /// Reads `PORT_CONTROL_API`, `PORT_REST_API`, `PORT_WEBSOCKET`, and
     /// `CONTROL_API_TOKEN`. Empty token means the control API is open.
     pub fn from_env() -> Self {
+        let cluster_mode = match std::env::var("CLUSTER_MODE")
+            .unwrap_or_else(|_| "standalone".into())
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "cluster" => ClusterMode::Cluster,
+            _ => ClusterMode::Standalone,
+        };
+
+        let bind_ip = std::env::var("BIND_IP")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(IpAddr::from([127, 0, 0, 1]));
+        let advertise_ip = std::env::var("ADVERTISE_IP")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(bind_ip);
+
+        let mesh = if cluster_mode == ClusterMode::Cluster {
+            let node_id =
+                std::env::var("NODE_ID").unwrap_or_else(|_| format!("node-{}", std::process::id()));
+            let seeds_raw = std::env::var("SEEDS").unwrap_or_default();
+            Some(MeshRuntimeConfig {
+                node_id,
+                bind_ip,
+                advertise_ip,
+                port_mesh_tcp: port("PORT_MESH_TCP", 8151),
+                port_mesh_udp: port("PORT_MESH_UDP", 8152),
+                seeds: parse_seeds(&seeds_raw),
+                tls_insecure: env_bool("MESH_TLS_INSECURE", true),
+            })
+        } else {
+            None
+        };
+
         Self {
+            cluster_mode,
+            mesh,
             port_control: port("PORT_CONTROL_API", 8091),
             port_rest: port("PORT_REST_API", 8111),
             port_websocket: port("PORT_WEBSOCKET", 8131),
@@ -70,6 +132,54 @@ fn env_u64(name: &str, default: u64) -> u64 {
         .ok()
         .and_then(|s| s.parse().ok())
         .filter(|n| *n > 0)
+        .unwrap_or(default)
+}
+
+fn parse_seeds(raw: &str) -> Vec<SeedSpec> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .filter_map(parse_one_seed)
+        .collect()
+}
+
+fn parse_one_seed(s: &str) -> Option<SeedSpec> {
+    let (node_part, addr_part) = if let Some((id, rest)) = s.split_once('@') {
+        (Some(id.to_string()), rest)
+    } else {
+        (None, s)
+    };
+    let parts: Vec<&str> = addr_part.split(':').collect();
+    match parts.as_slice() {
+        [host, udp, tcp] => {
+            let swim_addr: SocketAddr = format!("{host}:{udp}").parse().ok()?;
+            let mesh_tcp_addr: SocketAddr = format!("{host}:{tcp}").parse().ok()?;
+            Some(SeedSpec {
+                node_id: node_part,
+                swim_addr,
+                mesh_tcp_addr,
+            })
+        }
+        [host, port] => {
+            let swim_addr: SocketAddr = format!("{host}:{port}").parse().ok()?;
+            let tcp_port: u16 = port.parse().ok()?;
+            let mesh_tcp_addr: SocketAddr = format!("{host}:{}", tcp_port.saturating_add(1))
+                .parse()
+                .ok()?;
+            Some(SeedSpec {
+                node_id: node_part,
+                swim_addr,
+                mesh_tcp_addr,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn env_bool(name: &str, default: bool) -> bool {
+    std::env::var(name)
+        .ok()
+        .map(|s| matches!(s.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
         .unwrap_or(default)
 }
 

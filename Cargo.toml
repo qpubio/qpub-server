@@ -17,7 +17,7 @@ bytes = "1"
 crc32fast = "1"
 fjall = "3.1.13"
 openraft = { version = "0.10.2", features = ["serde", "type-alias"] }
-rand = "0.9"
+rand = { version = "0.10", features = ["std_rng"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 slab = "0.4"
@@ -29,7 +29,14 @@ hex = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 sha2 = "0.10"
 jsonwebtoken = "9"
+foca = { version = "2", features = ["std", "postcard-codec"] }
+xxhash-rust = { version = "0.8", features = ["xxh64"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = "0.26"
+rcgen = "0.13"
+rustls-pemfile = "2"
 
 [dev-dependencies]
 openraft-memstore = "0.10.2"
 tempfile = "3"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }

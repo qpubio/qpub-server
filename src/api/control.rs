@@ -829,6 +829,34 @@ async fn get_job_counts(
 async fn get_server(State(app): State<AppState>) -> Response {
     let vm_name = std::env::var("VM_NAME").unwrap_or_else(|_| "core-d-us1a-api-01".into());
     let server_id = format!("{vm_name}.{}", app.instance_id.as_str());
+    let cluster_mode = match app.cfg.cluster_mode {
+        crate::config::ClusterMode::Standalone => "standalone",
+        crate::config::ClusterMode::Cluster => "cluster",
+    };
+    let node_id = app
+        .cfg
+        .mesh
+        .as_ref()
+        .map(|m| m.node_id.as_str())
+        .unwrap_or("");
+    let members = app.mesh.as_ref().map(|mesh| {
+        mesh.snapshot()
+            .members
+            .iter()
+            .map(|m| {
+                json!({
+                    "node_id": m.node_id,
+                    "state": match m.state {
+                        crate::mesh::MemberState::Alive => "alive",
+                        crate::mesh::MemberState::Suspect => "suspect",
+                        crate::mesh::MemberState::Down => "down",
+                    },
+                    "swim_addr": m.swim_addr,
+                    "mesh_tcp_addr": m.mesh_tcp_addr,
+                })
+            })
+            .collect::<Vec<_>>()
+    });
     Json(json!({
         "instance_id": app.instance_id.as_str(),
         "server_id": server_id,
@@ -836,6 +864,9 @@ async fn get_server(State(app): State<AppState>) -> Response {
         "version": env!("CARGO_PKG_VERSION"),
         "started_at": app.started_at,
         "uptime_sec": app.started.elapsed().as_secs() as i64,
+        "cluster_mode": cluster_mode,
+        "node_id": node_id,
+        "members": members,
     }))
     .into_response()
 }
