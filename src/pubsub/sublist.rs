@@ -32,10 +32,19 @@ struct TenantPartition {
     cache: HashMap<String, (u64, Vec<ConnIdx>)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PatternCountDelta {
+    /// Local subscriber count rose from 0 to 1.
+    Gained,
+    /// Local subscriber count fell from 1 to 0.
+    Lost,
+}
+
 struct Inner {
     tenants: HashMap<TenantId, TenantPartition>,
     records: HashMap<u64, Record>,
     by_conn: HashMap<(TenantId, ConnIdx), Vec<u64>>,
+    pattern_counts: HashMap<(TenantId, String), u32>,
     next_key: u64,
     ids: UlidGenerator,
 }
@@ -51,13 +60,19 @@ impl Sublist {
                 tenants: HashMap::new(),
                 records: HashMap::new(),
                 by_conn: HashMap::new(),
+                pattern_counts: HashMap::new(),
                 next_key: 1,
                 ids: UlidGenerator::new(),
             }),
         }
     }
 
-    pub fn subscribe_new(&self, tenant: TenantId, conn: ConnIdx, pattern: &str) -> (Ulid, bool) {
+    pub fn subscribe_new(
+        &self,
+        tenant: TenantId,
+        conn: ConnIdx,
+        pattern: &str,
+    ) -> (Ulid, bool, Option<PatternCountDelta>) {
         let mut inner = self.inner.lock().expect("sublist");
         if let Some(existing) =
             tenant_partition_find(&inner.records, &inner.by_conn, tenant, conn, pattern)
@@ -65,7 +80,7 @@ impl Sublist {
             if let Some(state) = inner.tenants.get_mut(&tenant) {
                 state.generation = state.generation.saturating_add(1);
             }
-            return (existing, false);
+            return (existing, false, None);
         }
         let key = inner.next_key;
         inner.next_key += 1;
@@ -89,29 +104,51 @@ impl Sublist {
                 id: id.clone(),
             },
         );
-        (id, true)
+        let delta = bump_pattern_count(&mut inner.pattern_counts, tenant, pattern, 1);
+        (id, true, delta)
     }
 
-    pub fn unsubscribe(&self, tenant: TenantId, conn: ConnIdx, pattern: &str) -> Option<Ulid> {
+    pub fn unsubscribe(
+        &self,
+        tenant: TenantId,
+        conn: ConnIdx,
+        pattern: &str,
+    ) -> (Option<Ulid>, Option<PatternCountDelta>) {
         let mut inner = self.inner.lock().expect("sublist");
         let key = {
-            let keys = inner.by_conn.get(&(tenant, conn))?;
-            keys.iter().copied().find(|key| {
+            let Some(keys) = inner.by_conn.get(&(tenant, conn)) else {
+                return (None, None);
+            };
+            let Some(k) = keys.iter().copied().find(|key| {
                 inner
                     .records
                     .get(key)
                     .is_some_and(|rec| rec.pattern == pattern)
-            })?
+            }) else {
+                return (None, None);
+            };
+            k
         };
-        Some(remove_key(&mut inner, key))
+        let (id, delta) = remove_key(&mut inner, key);
+        (Some(id), delta)
     }
 
-    pub fn remove_conn(&self, tenant: TenantId, conn: ConnIdx) {
+    pub fn remove_conn(&self, tenant: TenantId, conn: ConnIdx) -> Vec<(String, PatternCountDelta)> {
         let mut inner = self.inner.lock().expect("sublist");
         let keys = inner.by_conn.remove(&(tenant, conn)).unwrap_or_default();
+        let mut deltas = Vec::new();
         for key in keys {
-            remove_key(&mut inner, key);
+            let pattern = inner
+                .records
+                .get(&key)
+                .map(|rec| rec.pattern.clone())
+                .expect("record");
+            let (_, delta) = remove_key(&mut inner, key);
+            if let Some(d) = delta {
+                deltas.push((pattern, d));
+            }
         }
+        deltas
     }
 
     pub fn matches(&self, tenant: TenantId, subject: &str) -> Vec<ConnIdx> {
@@ -201,7 +238,24 @@ fn tenant_partition_find(
     })
 }
 
-fn remove_key(inner: &mut Inner, key: u64) -> Ulid {
+fn bump_pattern_count(
+    counts: &mut HashMap<(TenantId, String), u32>,
+    tenant: TenantId,
+    pattern: &str,
+    delta: i32,
+) -> Option<PatternCountDelta> {
+    let key = (tenant, pattern.to_string());
+    let next = counts.get(&key).copied().unwrap_or(0) as i32 + delta;
+    if next <= 0 {
+        counts.remove(&key);
+        (delta < 0).then_some(PatternCountDelta::Lost)
+    } else {
+        counts.insert(key, next as u32);
+        (next == 1 && delta > 0).then_some(PatternCountDelta::Gained)
+    }
+}
+
+fn remove_key(inner: &mut Inner, key: u64) -> (Ulid, Option<PatternCountDelta>) {
     let rec = inner.records.remove(&key).expect("record");
     if let Some(keys) = inner.by_conn.get_mut(&(rec.tenant, rec.conn)) {
         keys.retain(|k| *k != key);
@@ -210,7 +264,8 @@ fn remove_key(inner: &mut Inner, key: u64) -> Ulid {
         detach(&mut tenant_partition.root, &split(&rec.pattern), key);
         tenant_partition.generation = tenant_partition.generation.saturating_add(1);
     }
-    rec.id
+    let delta = bump_pattern_count(&mut inner.pattern_counts, rec.tenant, &rec.pattern, -1);
+    (rec.id, delta)
 }
 
 fn split(name: &str) -> Vec<&str> {
@@ -332,7 +387,8 @@ mod tests {
         let stamped = list.cache_generation(tenant, "news").unwrap();
         assert_eq!(stamped, 1);
 
-        let removed = list.unsubscribe(tenant, idx(1), "news").unwrap();
+        let (removed, _) = list.unsubscribe(tenant, idx(1), "news");
+        let removed = removed.unwrap();
         assert!(!removed.as_str().is_empty());
         assert!(list.generation(tenant) > stamped);
         assert_eq!(list.cache_generation(tenant, "news"), Some(stamped));

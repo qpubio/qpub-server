@@ -1,4 +1,7 @@
 mod conn;
+#[cfg(test)]
+mod mesh_unit;
+pub mod pattern;
 mod router;
 mod sublist;
 

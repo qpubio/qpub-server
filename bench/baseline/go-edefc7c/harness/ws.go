@@ -93,6 +93,7 @@ func runWS(args []string) {
 	fs.IntVar(&cfg.TenantID, "tenant", 1001, "tenant id to provision")
 	fs.StringVar(&ep.Control, "control", "http://127.0.0.1:8091", "control API base URL")
 	fs.StringVar(&ep.WS, "ws", "ws://127.0.0.1:8131", "WebSocket base URL")
+	subWsURLs := fs.String("sub-ws", "", "comma-separated WebSocket base URLs to spread subscribers across (empty = all use -ws)")
 	fs.StringVar(&ep.ControlToken, "control-token", "bench-control-token", "control API token")
 	fs.Parse(args)
 	warmup, duration, drain, settle := mustDur(cfg.Warmup), mustDur(cfg.Duration), mustDur(cfg.Drain), mustDur(cfg.Settle)
@@ -123,8 +124,20 @@ func runWS(args []string) {
 
 	dialer := websocket.Dialer{HandshakeTimeout: 15 * time.Second, ReadBufferSize: 8192, WriteBufferSize: 8192}
 	hdr := http.Header{"Authorization": {tn.basicAuth()}}
-	dial := func() (*websocket.Conn, error) {
-		c, _, err := dialer.Dial(ep.WS+"/v1", hdr)
+	subDialBases := []string{ep.WS}
+	if strings.TrimSpace(*subWsURLs) != "" {
+		subDialBases = nil
+		for _, u := range strings.Split(*subWsURLs, ",") {
+			if u = strings.TrimSpace(u); u != "" {
+				subDialBases = append(subDialBases, u)
+			}
+		}
+		if len(subDialBases) == 0 {
+			subDialBases = []string{ep.WS}
+		}
+	}
+	dialBase := func(wsBase string) (*websocket.Conn, error) {
+		c, _, err := dialer.Dial(wsBase+"/v1", hdr)
 		if err != nil {
 			return nil, err
 		}
@@ -134,11 +147,14 @@ func runWS(args []string) {
 		}
 		return c, nil
 	}
+	dial := func() (*websocket.Conn, error) {
+		return dialBase(ep.WS)
+	}
 
 	subs := make([]*subscriber, n)
 	var subscribeRetries atomic.Int64
 	subscribe := func(i int) error {
-		c, err := dial()
+		c, err := dialBase(subDialBases[i%len(subDialBases)])
 		if err != nil {
 			return err
 		}

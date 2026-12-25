@@ -1,9 +1,9 @@
 //! SWIM membership (`foca`) on a dedicated thread — UDP :8152 by default.
 
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use arc_swap::ArcSwap;
@@ -20,11 +20,30 @@ use tokio::time::{sleep_until, Instant};
 use tokio_rustls::TlsConnector;
 
 use crate::config::MeshRuntimeConfig;
+use crate::id::TenantId;
 
+use super::bridge::{InboundMeshMsg, MeshCluster, MeshCommand};
+use super::interest::RemoteInterest;
+use super::metrics::MeshMetrics;
+use super::ops::{decode_interest, decode_msg, encode_interest};
 use super::tls::MeshTls;
 use super::transport::{FrameDecoder, FrameType, MeshFrame};
 use super::types::{LiveMemberSet, MemberState, MemberView, SeedSpec};
 use super::MeshHandle;
+
+const INTEREST_DEBOUNCE: Duration = Duration::from_millis(250);
+
+pub struct MeshSpawn {
+    pub handle: MeshHandle,
+    pub inbound_rx: mpsc::Receiver<InboundMeshMsg>,
+}
+
+#[derive(Clone)]
+struct MeshCtx {
+    remote: Arc<Mutex<RemoteInterest>>,
+    metrics: Arc<MeshMetrics>,
+    inbound: mpsc::Sender<InboundMeshMsg>,
+}
 
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SwimIdentity {
@@ -97,10 +116,28 @@ enum SwimInput {
     Event(Timer<SwimIdentity>),
 }
 
-pub fn spawn(cfg: MeshRuntimeConfig, tls: Arc<MeshTls>) -> MeshHandle {
+pub fn spawn(cfg: MeshRuntimeConfig, tls: Arc<MeshTls>) -> MeshSpawn {
     let members = Arc::new(ArcSwap::from_pointee(LiveMemberSet::default()));
     let members_thread = Arc::clone(&members);
     let seeds = cfg.seeds.clone();
+
+    let remote = Arc::new(Mutex::new(RemoteInterest::default()));
+    let metrics = Arc::new(MeshMetrics::default());
+    let (inbound_tx, inbound_rx) = mpsc::channel(4096);
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+
+    let cluster = MeshCluster {
+        remote: Arc::clone(&remote),
+        metrics: Arc::clone(&metrics),
+        cmd_tx: cmd_tx.clone(),
+    };
+
+    let ctx = MeshCtx {
+        remote: Arc::clone(&remote),
+        metrics: Arc::clone(&metrics),
+        inbound: inbound_tx,
+    };
+
     std::thread::Builder::new()
         .name(format!("mesh-{}", cfg.node_id))
         .spawn(move || {
@@ -108,12 +145,19 @@ pub fn spawn(cfg: MeshRuntimeConfig, tls: Arc<MeshTls>) -> MeshHandle {
                 .enable_all()
                 .build()
                 .expect("mesh runtime");
-            if let Err(err) = rt.block_on(run_mesh(cfg, tls, members_thread, seeds)) {
+            if let Err(err) = rt.block_on(run_mesh(cfg, tls, members_thread, seeds, ctx, cmd_rx)) {
                 eprintln!("mesh thread: {err}");
             }
         })
         .expect("spawn mesh thread");
-    MeshHandle { members }
+
+    MeshSpawn {
+        handle: MeshHandle {
+            members,
+            cluster: Some(cluster),
+        },
+        inbound_rx,
+    }
 }
 
 async fn run_mesh(
@@ -121,6 +165,8 @@ async fn run_mesh(
     tls: Arc<MeshTls>,
     members: Arc<ArcSwap<LiveMemberSet>>,
     seeds: Vec<SeedSpec>,
+    ctx: MeshCtx,
+    mut cmd_rx: mpsc::UnboundedReceiver<MeshCommand>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let identity = SwimIdentity::new(&cfg);
     let swim_bind = SocketAddr::from((cfg.bind_ip, cfg.port_mesh_udp));
@@ -158,7 +204,8 @@ async fn run_mesh(
     let tcp_peers_foca = Arc::clone(&tcp_peers);
     let tls_accept = tls.server_acceptor();
     let tls_connect = TlsConnector::from(Arc::clone(&tls.client));
-    let local_node_id = cfg.node_id.clone();
+    let inbound_ctx = ctx.clone();
+    let inbound_local_id = cfg.node_id.clone();
 
     tokio::spawn(async move {
         let listener = TcpListener::bind(tcp_bind).await.expect("mesh tcp bind");
@@ -167,22 +214,30 @@ async fn run_mesh(
                 continue;
             };
             let acceptor = tls_accept.clone();
-            let local_id = local_node_id.clone();
+            let mesh = inbound_ctx.clone();
+            let local_id = inbound_local_id.clone();
             tokio::spawn(async move {
                 let Ok(mut tls_stream) = acceptor.accept(stream).await else {
                     return;
                 };
-                if let Err(err) = serve_inbound(&mut tls_stream, &local_id).await {
+                if let Err(err) = serve_inbound(&mut tls_stream, mesh, &local_id).await {
                     eprintln!("mesh inbound: {err}");
                 }
             });
         }
     });
 
+    let debounce_peers = Arc::clone(&tcp_peers);
+    let debounce_ctx = ctx.clone();
+    tokio::spawn(async move {
+        run_interest_debounce(&mut cmd_rx, debounce_peers, debounce_ctx).await;
+    });
+
     let mut runtime = AccumulatingRuntime::new();
     let self_id = cfg.node_id.clone();
     let local_identity = identity.clone();
     let members_foca = Arc::clone(&members);
+    let ctx_foca = ctx.clone();
     tokio::spawn(async move {
         publish_members(&self_id, &local_identity, &foca, &members_foca);
         loop {
@@ -212,8 +267,10 @@ async fn run_mesh(
                             let peers = Arc::clone(&tcp_peers_foca);
                             let connector = tls_connect.clone();
                             let peer = id.clone();
+                            let mesh = ctx_foca.clone();
+                            let local = self_id.clone();
                             tokio::spawn(async move {
-                                connect_peer(peer, connector, peers).await;
+                                connect_peer(peer, connector, peers, mesh, local).await;
                             });
                         }
                     }
@@ -221,6 +278,11 @@ async fn run_mesh(
                         membership_changed = true;
                         let mut peers = tcp_peers_foca.lock().await;
                         peers.remove(&id.node_id);
+                        ctx_foca
+                            .remote
+                            .lock()
+                            .expect("remote")
+                            .drop_peer(&id.node_id);
                     }
                     _ => {}
                 }
@@ -269,6 +331,8 @@ async fn connect_peer(
     peer: SwimIdentity,
     connector: TlsConnector,
     peers: Arc<tokio::sync::Mutex<HashMap<String, PeerLink>>>,
+    ctx: MeshCtx,
+    local_node_id: String,
 ) {
     if peers.lock().await.contains_key(&peer.node_id) {
         return;
@@ -293,8 +357,9 @@ async fn connect_peer(
     );
 
     let _ = write_tx.try_send(MeshFrame::ping().encode());
+    let _ = write_tx.try_send(MeshFrame::heartbeat(local_node_id.as_bytes()).encode());
     tokio::spawn(peer_writer(write_half, write_rx));
-    tokio::spawn(peer_reader(read_half, node_id));
+    tokio::spawn(peer_reader(read_half, node_id, ctx));
 }
 
 async fn peer_writer(
@@ -310,7 +375,8 @@ async fn peer_writer(
 
 async fn peer_reader(
     mut reader: tokio::io::ReadHalf<tokio_rustls::client::TlsStream<TcpStream>>,
-    _node_id: String,
+    node_id: String,
+    ctx: MeshCtx,
 ) {
     let mut dec = FrameDecoder::default();
     let mut read_buf = [0u8; 4096];
@@ -320,7 +386,9 @@ async fn peer_reader(
             Ok(n) => {
                 dec.push(&read_buf[..n]);
                 while let Ok(Some(frame)) = dec.next_frame() {
-                    let _ = frame;
+                    if let Err(err) = dispatch_frame(frame, node_id.as_str(), &ctx, None).await {
+                        eprintln!("mesh peer_reader {node_id}: {err}");
+                    }
                 }
             }
             Err(_) => break,
@@ -330,10 +398,14 @@ async fn peer_reader(
 
 async fn serve_inbound(
     tls: &mut tokio_rustls::server::TlsStream<TcpStream>,
+    ctx: MeshCtx,
     local_node_id: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    tls.write_all(&MeshFrame::heartbeat(local_node_id.as_bytes()).encode())
+        .await?;
     let mut dec = FrameDecoder::default();
     let mut read_buf = [0u8; 4096];
+    let mut peer_id: Option<String> = None;
     loop {
         let n = tls.read(&mut read_buf).await?;
         if n == 0 {
@@ -341,19 +413,166 @@ async fn serve_inbound(
         }
         dec.push(&read_buf[..n]);
         while let Some(frame) = dec.next_frame()? {
-            match frame.frame_type {
-                FrameType::Ping => {
-                    tls.write_all(&MeshFrame::pong().encode()).await?;
-                }
-                FrameType::Heartbeat => {
-                    let _ = frame;
-                }
-                FrameType::Pong => {}
+            if matches!(frame.frame_type, FrameType::Heartbeat) && !frame.payload.is_empty() {
+                peer_id = Some(String::from_utf8_lossy(&frame.payload).into_owned());
             }
+            let peer = peer_id.as_deref().unwrap_or("unknown-peer");
+            if matches!(
+                frame.frame_type,
+                FrameType::OpSub | FrameType::OpUnsub | FrameType::OpMsg
+            ) && peer_id.is_none()
+            {
+                continue;
+            }
+            dispatch_frame(frame, peer, &ctx, Some(tls)).await?;
         }
-        let _ = local_node_id;
     }
     Ok(())
+}
+
+async fn dispatch_frame(
+    frame: MeshFrame,
+    peer_id: &str,
+    ctx: &MeshCtx,
+    inbound_tls: Option<&mut tokio_rustls::server::TlsStream<TcpStream>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match frame.frame_type {
+        FrameType::Ping => {
+            if let Some(tls) = inbound_tls {
+                tls.write_all(&MeshFrame::pong().encode()).await?;
+            }
+            return Ok(());
+        }
+        FrameType::Pong => return Ok(()),
+        FrameType::Heartbeat => {
+            let _ = peer_id;
+            return Ok(());
+        }
+        FrameType::OpSub | FrameType::OpUnsub | FrameType::OpMsg => {
+            ctx.metrics.record_recv(peer_id, frame.frame_type);
+            match frame.frame_type {
+                FrameType::OpSub => {
+                    let op = decode_interest(&frame.payload)?;
+                    ctx.remote
+                        .lock()
+                        .expect("remote")
+                        .subscribe(peer_id, op.tenant, &op.pattern);
+                }
+                FrameType::OpUnsub => {
+                    let op = decode_interest(&frame.payload)?;
+                    ctx.remote
+                        .lock()
+                        .expect("remote")
+                        .unsubscribe(peer_id, op.tenant, &op.pattern);
+                }
+                FrameType::OpMsg => {
+                    let op = decode_msg(&frame.payload)?;
+                    let msg = InboundMeshMsg {
+                        tenant: op.tenant,
+                        channel: op.channel,
+                        frame: bytes::Bytes::from(op.frame),
+                    };
+                    let _ = ctx.inbound.send(msg).await;
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+type PatternKey = (TenantId, String);
+
+#[derive(Default)]
+struct LocalInterestDebouncer {
+    advertised: HashSet<PatternKey>,
+    pending_sub: HashMap<PatternKey, Instant>,
+    pending_unsub: HashMap<PatternKey, Instant>,
+}
+
+async fn run_interest_debounce(
+    cmd_rx: &mut mpsc::UnboundedReceiver<MeshCommand>,
+    peers: Arc<tokio::sync::Mutex<HashMap<String, PeerLink>>>,
+    ctx: MeshCtx,
+) {
+    let mut debounce = LocalInterestDebouncer::default();
+    let mut tick = tokio::time::interval(Duration::from_millis(25));
+    loop {
+        tokio::select! {
+            cmd = cmd_rx.recv() => {
+                let Some(cmd) = cmd else { break };
+                match cmd {
+                    MeshCommand::LocalSub { tenant, pattern } => {
+                        let key = (tenant, pattern);
+                        debounce.pending_unsub.remove(&key);
+                        if debounce.advertised.contains(&key) {
+                            continue;
+                        }
+                        let at = Instant::now() + INTEREST_DEBOUNCE;
+                        debounce.pending_sub.entry(key).or_insert(at);
+                    }
+                    MeshCommand::LocalUnsub { tenant, pattern } => {
+                        let key = (tenant, pattern);
+                        debounce.pending_sub.remove(&key);
+                        if !debounce.advertised.contains(&key) {
+                            continue;
+                        }
+                        let at = Instant::now() + INTEREST_DEBOUNCE;
+                        debounce.pending_unsub.entry(key).or_insert(at);
+                    }
+                    MeshCommand::OpMsgToPeers { peer, wire } => {
+                        let peers_guard = peers.lock().await;
+                        if let Some(link) = peers_guard.get(&peer) {
+                            ctx.metrics.record_sent(&peer, FrameType::OpMsg);
+                            let _ = link.write_tx.try_send(wire);
+                        }
+                    }
+                }
+            }
+            _ = tick.tick() => {
+                let now = Instant::now();
+                let due_sub: Vec<_> = debounce
+                    .pending_sub
+                    .iter()
+                    .filter(|(_, at)| **at <= now)
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                for key in due_sub {
+                    debounce.pending_sub.remove(&key);
+                    debounce.advertised.insert(key.clone());
+                    let payload = encode_interest(key.0, &key.1);
+                    let frame = MeshFrame::op_sub(payload).encode();
+                    fanout_wire(&peers, &ctx.metrics, FrameType::OpSub, &frame).await;
+                }
+                let due_unsub: Vec<_> = debounce
+                    .pending_unsub
+                    .iter()
+                    .filter(|(_, at)| **at <= now)
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                for key in due_unsub {
+                    debounce.pending_unsub.remove(&key);
+                    debounce.advertised.remove(&key);
+                    let payload = encode_interest(key.0, &key.1);
+                    let frame = MeshFrame::op_unsub(payload).encode();
+                    fanout_wire(&peers, &ctx.metrics, FrameType::OpUnsub, &frame).await;
+                }
+            }
+        }
+    }
+}
+
+async fn fanout_wire(
+    peers: &Arc<tokio::sync::Mutex<HashMap<String, PeerLink>>>,
+    metrics: &Arc<MeshMetrics>,
+    kind: FrameType,
+    wire: &[u8],
+) {
+    let guard = peers.lock().await;
+    for (id, link) in guard.iter() {
+        metrics.record_sent(id, kind);
+        let _ = link.write_tx.try_send(wire.to_vec());
+    }
 }
 
 fn publish_members(
