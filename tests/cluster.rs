@@ -15,7 +15,15 @@ struct Node {
 }
 
 impl Node {
-    fn spawn(name: &str, control: u16, rest: u16, ws: u16, mesh_tcp: u16, mesh_udp: u16, seeds: &str) -> Self {
+    fn spawn(
+        name: &str,
+        control: u16,
+        rest: u16,
+        ws: u16,
+        mesh_tcp: u16,
+        mesh_udp: u16,
+        seeds: &str,
+    ) -> Self {
         let data_dir = tempfile::tempdir().expect("tempdir");
         let child = Command::new(BIN)
             .env("CLUSTER_MODE", "cluster")
@@ -43,7 +51,10 @@ impl Node {
     fn wait_healthy(&self) {
         let url = format!("http://127.0.0.1:{}/health", self.control_port);
         for _ in 0..300 {
-            if reqwest::blocking::get(&url).map(|r| r.status().is_success()).unwrap_or(false) {
+            if reqwest::blocking::get(&url)
+                .map(|r| r.status().is_success())
+                .unwrap_or(false)
+            {
                 return;
             }
             std::thread::sleep(Duration::from_millis(50));

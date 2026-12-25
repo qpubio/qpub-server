@@ -42,12 +42,12 @@ mod tests {
     #[test]
     fn removal_only_moves_keys_owned_by_removed_node() {
         let nodes: Vec<String> = (1..=5).map(|n| format!("node-{n}")).collect();
-        let keys: Vec<Vec<u8>> = (0..10_000).map(|i| format!("key-{i}").into_bytes()).collect();
-
-        let owners_before: Vec<String> = keys
-            .iter()
-            .map(|k| hrw_owner(&nodes, k).unwrap())
+        let keys: Vec<Vec<u8>> = (0..10_000)
+            .map(|i| format!("key-{i}").into_bytes())
             .collect();
+
+        let owners_before: Vec<String> =
+            keys.iter().map(|k| hrw_owner(&nodes, k).unwrap()).collect();
 
         let removed = "node-3".to_string();
         let survivors: Vec<String> = nodes.iter().filter(|n| **n != removed).cloned().collect();
@@ -56,7 +56,8 @@ mod tests {
             let owner_after = hrw_owner(&survivors, key).unwrap();
             if owner_before != &removed {
                 assert_eq!(
-                    owner_before, &owner_after,
+                    owner_before,
+                    &owner_after,
                     "key {:?} moved from {} to {} but should stay",
                     String::from_utf8_lossy(key),
                     owner_before,
@@ -65,10 +66,10 @@ mod tests {
             }
         }
 
-        let moved = owners_before
-            .iter()
-            .filter(|o| **o == removed)
-            .count();
-        assert!(moved > 0, "sanity: removed node should have owned some keys");
+        let moved = owners_before.iter().filter(|o| **o == removed).count();
+        assert!(
+            moved > 0,
+            "sanity: removed node should have owned some keys"
+        );
     }
 }

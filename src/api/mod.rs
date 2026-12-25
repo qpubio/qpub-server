@@ -12,8 +12,8 @@ use crate::config::Config;
 use crate::ephemeral::ratelimit::RateLimiter;
 use crate::ephemeral::telemetry::Telemetry;
 use crate::id::{Ulid, UlidGenerator};
-use crate::pubsub::Hub;
 use crate::mesh::MeshHandle;
+use crate::pubsub::Hub;
 use crate::queue::service::QueueService;
 use crate::raft::meta_sm::MetaStore;
 
@@ -32,7 +32,12 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(cfg: Config, meta: MetaStore, queues: Arc<QueueService>, mesh: Option<MeshHandle>) -> Self {
+    pub fn new(
+        cfg: Config,
+        meta: MetaStore,
+        queues: Arc<QueueService>,
+        mesh: Option<MeshHandle>,
+    ) -> Self {
         let instance_id = UlidGenerator::new().generate();
         let telemetry = Arc::new(Telemetry::new());
         let limiter = Arc::new(RateLimiter::new());

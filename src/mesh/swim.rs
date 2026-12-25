@@ -161,9 +161,7 @@ async fn run_mesh(
     let local_node_id = cfg.node_id.clone();
 
     tokio::spawn(async move {
-        let listener = TcpListener::bind(tcp_bind)
-            .await
-            .expect("mesh tcp bind");
+        let listener = TcpListener::bind(tcp_bind).await.expect("mesh tcp bind");
         loop {
             let Ok((stream, _)) = listener.accept().await else {
                 continue;
@@ -257,7 +255,9 @@ async fn run_mesh(
     loop {
         let (len, _) = socket.recv_from(&mut recv_buf).await?;
         databuf.put_slice(&recv_buf[..len]);
-        let _ = tx_foca.send(SwimInput::Data(databuf.split().freeze())).await;
+        let _ = tx_foca
+            .send(SwimInput::Data(databuf.split().freeze()))
+            .await;
     }
 }
 
@@ -285,15 +285,12 @@ async fn connect_peer(
     };
     let (read_half, write_half) = tokio::io::split(tls);
     let (write_tx, write_rx) = mpsc::channel::<Vec<u8>>(32);
-    peers
-        .lock()
-        .await
-        .insert(
-            node_id.clone(),
-            PeerLink {
-                write_tx: write_tx.clone(),
-            },
-        );
+    peers.lock().await.insert(
+        node_id.clone(),
+        PeerLink {
+            write_tx: write_tx.clone(),
+        },
+    );
 
     let _ = write_tx.try_send(MeshFrame::ping().encode());
     tokio::spawn(peer_writer(write_half, write_rx));
@@ -365,10 +362,7 @@ fn publish_members(
     foca: &Foca<SwimIdentity, PostcardCodec, impl RngExt, foca::NoCustomBroadcast>,
     out: &ArcSwap<LiveMemberSet>,
 ) {
-    let mut views: Vec<MemberView> = foca
-        .iter_membership_state()
-        .map(member_view)
-        .collect();
+    let mut views: Vec<MemberView> = foca.iter_membership_state().map(member_view).collect();
     if !views.iter().any(|m| m.node_id == local_id) {
         views.push(MemberView {
             node_id: local_id.to_string(),
@@ -439,7 +433,9 @@ impl TimerQueue {
         Self(BinaryHeap::new())
     }
     fn next_deadline(&self) -> Option<&Instant> {
-        self.0.peek().map(|std::cmp::Reverse((deadline, _))| deadline)
+        self.0
+            .peek()
+            .map(|std::cmp::Reverse((deadline, _))| deadline)
     }
     fn enqueue(&mut self, deadline: Instant, event: Timer<SwimIdentity>) {
         self.0.push(std::cmp::Reverse((deadline, event)));

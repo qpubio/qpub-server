@@ -15,7 +15,10 @@ pub struct MeshTls {
 }
 
 impl MeshTls {
-    pub fn load_or_generate(data_dir: &Path, insecure: bool) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn load_or_generate(
+        data_dir: &Path,
+        insecure: bool,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let dir = data_dir.join("mesh-tls");
         fs::create_dir_all(&dir)?;

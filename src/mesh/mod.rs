@@ -8,8 +8,8 @@ pub mod types;
 pub mod wheel;
 
 pub use swim::spawn as spawn_mesh;
-pub use types::{LiveMemberSet, MemberState, MemberView};
 pub use tls::MeshTls;
+pub use types::{LiveMemberSet, MemberState, MemberView};
 
 use std::sync::Arc;
 

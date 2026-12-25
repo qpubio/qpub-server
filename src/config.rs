@@ -78,12 +78,8 @@ impl Config {
             .unwrap_or(bind_ip);
 
         let mesh = if cluster_mode == ClusterMode::Cluster {
-            let node_id = std::env::var("NODE_ID").unwrap_or_else(|_| {
-                format!(
-                    "node-{}",
-                    std::process::id()
-                )
-            });
+            let node_id =
+                std::env::var("NODE_ID").unwrap_or_else(|_| format!("node-{}", std::process::id()));
             let seeds_raw = std::env::var("SEEDS").unwrap_or_default();
             Some(MeshRuntimeConfig {
                 node_id,
@@ -167,8 +163,9 @@ fn parse_one_seed(s: &str) -> Option<SeedSpec> {
         [host, port] => {
             let swim_addr: SocketAddr = format!("{host}:{port}").parse().ok()?;
             let tcp_port: u16 = port.parse().ok()?;
-            let mesh_tcp_addr: SocketAddr =
-                format!("{host}:{}", tcp_port.saturating_add(1)).parse().ok()?;
+            let mesh_tcp_addr: SocketAddr = format!("{host}:{}", tcp_port.saturating_add(1))
+                .parse()
+                .ok()?;
             Some(SeedSpec {
                 node_id: node_part,
                 swim_addr,
