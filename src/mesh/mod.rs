@@ -5,6 +5,7 @@ pub mod hrw;
 pub mod interest;
 pub mod metrics;
 pub mod ops;
+pub mod raft_bridge;
 pub mod swim;
 pub mod tls;
 pub mod transport;

@@ -404,6 +404,8 @@ pub struct MetaStore {
     raft_tx: tokio::sync::mpsc::Sender<RaftWrite>,
     raft_proposals: Arc<std::sync::atomic::AtomicU64>,
     raft_log_syncs: Arc<std::sync::atomic::AtomicU64>,
+    pub(crate) applied_index: Arc<std::sync::atomic::AtomicU64>,
+    cluster: Option<super::cluster::MetaClusterState>,
 }
 
 impl MetaStore {
@@ -412,16 +414,56 @@ impl MetaStore {
         raft_tx: tokio::sync::mpsc::Sender<RaftWrite>,
         raft_proposals: Arc<std::sync::atomic::AtomicU64>,
         raft_log_syncs: Arc<std::sync::atomic::AtomicU64>,
+        applied_index: Arc<std::sync::atomic::AtomicU64>,
+        cluster: Option<super::cluster::MetaClusterState>,
     ) -> Self {
         Self {
             snap,
             raft_tx,
             raft_proposals,
             raft_log_syncs,
+            applied_index,
+            cluster,
         }
     }
 
+    pub fn group0_applied_index(&self) -> u64 {
+        self.applied_index
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn group0_leader_raft_id(&self) -> Option<u64> {
+        self.cluster
+            .as_ref()
+            .map(|c| c.current_leader.load(std::sync::atomic::Ordering::Relaxed))
+            .filter(|id| *id != 0)
+    }
+
+    pub fn group0_raft_id(&self) -> Option<u64> {
+        self.cluster.as_ref().map(|c| c.raft_id)
+    }
+
     pub async fn apply(&self, cmd: MetaCommand) -> Result<ApplyOutcome, ApplyError> {
+        if let Some(cluster) = &self.cluster {
+            for _ in 0..8 {
+                let leader = cluster
+                    .current_leader
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                if leader != 0 && leader != cluster.raft_id {
+                    if let Ok(Ok(outcome)) = tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        super::cluster::forward_meta_to_leader(cluster, leader, cmd.clone()),
+                    )
+                    .await
+                    {
+                        return Ok(outcome);
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    continue;
+                }
+                break;
+            }
+        }
         self.raft_proposals
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();

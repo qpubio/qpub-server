@@ -857,7 +857,7 @@ async fn get_server(State(app): State<AppState>) -> Response {
             })
             .collect::<Vec<_>>()
     });
-    Json(json!({
+    let mut doc = json!({
         "instance_id": app.instance_id.as_str(),
         "server_id": server_id,
         "vm_name": vm_name,
@@ -867,8 +867,15 @@ async fn get_server(State(app): State<AppState>) -> Response {
         "cluster_mode": cluster_mode,
         "node_id": node_id,
         "members": members,
-    }))
-    .into_response()
+        "group0_applied_index": app.meta.group0_applied_index(),
+    });
+    if let Some(leader) = app.meta.group0_leader_raft_id() {
+        doc["group0_leader_raft_id"] = json!(leader);
+    }
+    if let Some(rid) = app.meta.group0_raft_id() {
+        doc["group0_raft_id"] = json!(rid);
+    }
+    Json(doc).into_response()
 }
 
 async fn harvest_stats(State(app): State<AppState>) -> Response {

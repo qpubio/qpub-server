@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
@@ -27,8 +26,14 @@ use openraft::NodeInfo;
 use openraft::Raft;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::config::FsyncMode;
+use std::sync::atomic::AtomicU64;
 
+use crate::config::FsyncMode;
+use crate::mesh::raft_bridge::RpcToRaft;
+
+use super::cluster::{
+    drain_mesh_inbound, sync_membership_loop, MeshRaftNetworkFactory, MetaClusterState,
+};
 use super::log_store::LogStore;
 use super::meta_machine::MetaStateMachine;
 use super::meta_sm::{
@@ -43,8 +48,16 @@ use super::MetaRaftConfig;
 use super::QueueRaft;
 use super::QueueRaftConfig;
 
-const NODE_ID: u64 = 1;
+const STANDALONE_RAFT_ID: u64 = 1;
 const RAFT_OP_QUEUE: usize = 64;
+
+/// Cluster Group 0 wiring from `main` (mesh lanes + SWIM member set).
+pub struct MetaClusterStart {
+    pub cluster: MetaClusterState,
+    pub mesh_inbound_rx: tokio::sync::mpsc::Receiver<RpcToRaft>,
+    /// True when this node should bootstrap a new Group 0 (`SEEDS` empty).
+    pub bootstrap_voter: bool,
+}
 
 pub struct StandaloneNetwork;
 
@@ -105,6 +118,7 @@ pub async fn start_meta_group(
     data_dir: impl AsRef<Path>,
     fsync: FsyncMode,
     hash_length: usize,
+    cluster_start: Option<MetaClusterStart>,
 ) -> Result<MetaStore, Box<dyn std::error::Error>> {
     let path = data_dir.as_ref().join("group-0");
     std::fs::create_dir_all(&path)?;
@@ -112,20 +126,26 @@ pub async fn start_meta_group(
     let syncs = Arc::new(AtomicU64::new(0));
     let proposals = Arc::new(AtomicU64::new(0));
     let mirror = Arc::new(ArcSwap::from_pointee(Meta::new(hash_length)));
+    let applied_index = cluster_start
+        .as_ref()
+        .map(|c| Arc::clone(&c.cluster.applied_index))
+        .unwrap_or_else(|| Arc::new(AtomicU64::new(0)));
     let (ready_tx, ready_rx) = oneshot::channel();
     let raft_path = path;
     std::thread::Builder::new()
         .name("raft-g0".into())
         .spawn(move || {
-            if let Err(err) = run_raft_thread(
-                raft_path,
+            if let Err(err) = run_raft_thread(MetaRaftThreadArgs {
+                path: raft_path,
                 fsync,
                 hash_length,
                 mirror,
                 proposals,
                 syncs,
-                ready_tx,
-            ) {
+                applied_index,
+                cluster_start,
+                ready: ready_tx,
+            }) {
                 eprintln!("raft group-0 thread exited: {err}");
             }
         })?;
@@ -135,34 +155,40 @@ pub async fn start_meta_group(
         .map_err(|_| "raft group-0 thread stopped during startup".into())
 }
 
-fn run_raft_thread(
+struct MetaRaftThreadArgs {
     path: PathBuf,
     fsync: FsyncMode,
     hash_length: usize,
     mirror: Arc<ArcSwap<Meta>>,
     proposals: Arc<AtomicU64>,
     syncs: Arc<AtomicU64>,
+    applied_index: Arc<AtomicU64>,
+    cluster_start: Option<MetaClusterStart>,
     ready: oneshot::Sender<MetaStore>,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+}
+
+fn run_raft_thread(args: MetaRaftThreadArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    rt.block_on(
-        async move { run_raft(path, fsync, hash_length, mirror, proposals, syncs, ready).await },
-    )
+    rt.block_on(async move { run_raft(args).await })
 }
 
-async fn run_raft(
-    path: PathBuf,
-    fsync: FsyncMode,
-    hash_length: usize,
-    mirror: Arc<ArcSwap<Meta>>,
-    proposals: Arc<AtomicU64>,
-    syncs: Arc<AtomicU64>,
-    ready: oneshot::Sender<MetaStore>,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn run_raft(args: MetaRaftThreadArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let MetaRaftThreadArgs {
+        path,
+        fsync,
+        hash_length,
+        mirror,
+        proposals,
+        syncs,
+        applied_index,
+        cluster_start,
+        ready,
+    } = args;
     let log_store = LogStore::<MetaRaftConfig>::open(&path, fsync, Arc::clone(&syncs))?;
-    let state_machine = MetaStateMachine::new(hash_length, Arc::clone(&mirror));
+    let state_machine =
+        MetaStateMachine::new(hash_length, Arc::clone(&mirror), Arc::clone(&applied_index));
 
     let cfg = Arc::new(
         Config {
@@ -175,46 +201,107 @@ async fn run_raft(
         .validate()?,
     );
 
-    let raft = Raft::new(
-        NODE_ID,
-        cfg,
-        StandaloneNetworkFactory,
-        log_store,
-        state_machine.clone(),
-    )
-    .await?;
+    let raft_id = cluster_start
+        .as_ref()
+        .map(|c| c.cluster.raft_id)
+        .unwrap_or(STANDALONE_RAFT_ID);
 
-    let mut nodes: BTreeMap<u64, NodeInfo> = BTreeMap::new();
-    nodes.insert(NODE_ID, NodeInfo::default());
-    let voters = std::collections::BTreeSet::from([NODE_ID]);
-    match raft.initialize(Membership::new(vec![voters], nodes)?).await {
-        Ok(()) => {}
-        Err(RaftError::APIError(InitializeError::NotAllowed(_))) => {}
-        Err(err) => return Err(err.into()),
+    let raft = if let Some(ref start) = cluster_start {
+        Raft::new(
+            raft_id,
+            cfg,
+            MeshRaftNetworkFactory::new(start.cluster.clone()),
+            log_store,
+            state_machine.clone(),
+        )
+        .await?
+    } else {
+        Raft::new(
+            raft_id,
+            cfg,
+            StandaloneNetworkFactory,
+            log_store,
+            state_machine.clone(),
+        )
+        .await?
+    };
+
+    let bootstrap = cluster_start
+        .as_ref()
+        .map(|c| c.bootstrap_voter)
+        .unwrap_or(true);
+    if cluster_start.is_none() || bootstrap {
+        let mut nodes: BTreeMap<u64, NodeInfo> = BTreeMap::new();
+        nodes.insert(raft_id, NodeInfo::default());
+        let voters = std::collections::BTreeSet::from([raft_id]);
+        match raft.initialize(Membership::new(vec![voters], nodes)?).await {
+            Ok(()) => {}
+            Err(RaftError::APIError(InitializeError::NotAllowed(_))) => {}
+            Err(err) => return Err(err.into()),
+        }
     }
 
-    raft.wait(Some(std::time::Duration::from_secs(5)))
-        .current_leader(NODE_ID, "group-0")
-        .await?;
-    raft.wait_for_recovery(Some(std::time::Duration::from_secs(5)))
-        .await?;
+    match &cluster_start {
+        None => {
+            raft.wait(Some(std::time::Duration::from_secs(5)))
+                .current_leader(raft_id, "group-0")
+                .await?;
+            raft.wait_for_recovery(Some(std::time::Duration::from_secs(15)))
+                .await?;
+        }
+        Some(start) if start.bootstrap_voter => {
+            raft.wait(Some(std::time::Duration::from_secs(10)))
+                .current_leader(raft_id, "group-0")
+                .await?;
+            let _ = raft
+                .wait_for_recovery(Some(std::time::Duration::from_secs(10)))
+                .await;
+        }
+        Some(_) => {
+            // Joiners serve HTTP while catching up via mesh Raft RPC.
+        }
+    }
 
     let (raft_tx, mut raft_rx) = mpsc::channel(RAFT_OP_QUEUE);
-    let store = MetaStore::from_parts(mirror, raft_tx, proposals, syncs);
+    let cluster_cell = cluster_start.as_ref().map(|s| s.cluster.clone());
+    let store = MetaStore::from_parts(
+        mirror,
+        raft_tx,
+        proposals,
+        syncs,
+        applied_index,
+        cluster_cell,
+    );
 
     ready
         .send(store)
         .map_err(|_| "meta raft ready channel closed")?;
 
-    while let Some(write) = raft_rx.recv().await {
-        let RaftWrite { cmd, reply } = write;
-        let result = client_write(&raft, cmd).await;
-        let _ = reply.send(result);
+    if let Some(start) = cluster_start {
+        let cluster = start.cluster.clone();
+        let raft_bg = raft.clone();
+        tokio::spawn(sync_membership_loop(raft_bg, cluster.clone()));
+        let raft_in = raft.clone();
+        tokio::spawn(drain_mesh_inbound(raft_in, start.mesh_inbound_rx, cluster));
+    }
+
+    loop {
+        tokio::select! {
+            write = raft_rx.recv() => {
+                let Some(write) = write else { break };
+                let RaftWrite { cmd, reply } = write;
+                let result = client_write(&raft, cmd).await;
+                let _ = reply.send(result);
+            }
+        }
     }
     Ok(())
 }
 
-async fn client_write(raft: &MetaRaft, cmd: MetaCommand) -> Result<ApplyOutcome, ApplyError> {
+pub(crate) async fn client_write(
+    raft: &MetaRaft,
+    cmd: MetaCommand,
+) -> Result<ApplyOutcome, ApplyError> {
     let response = raft
         .client_write(cmd)
         .await
@@ -296,7 +383,7 @@ async fn run_queue_raft(
     );
 
     let raft = Raft::new(
-        NODE_ID,
+        STANDALONE_RAFT_ID,
         cfg,
         QueueStandaloneNetworkFactory,
         log_store,
@@ -305,8 +392,8 @@ async fn run_queue_raft(
     .await?;
 
     let mut nodes: BTreeMap<u64, NodeInfo> = BTreeMap::new();
-    nodes.insert(NODE_ID, NodeInfo::default());
-    let voters = std::collections::BTreeSet::from([NODE_ID]);
+    nodes.insert(STANDALONE_RAFT_ID, NodeInfo::default());
+    let voters = std::collections::BTreeSet::from([STANDALONE_RAFT_ID]);
     match raft.initialize(Membership::new(vec![voters], nodes)?).await {
         Ok(()) => {}
         Err(RaftError::APIError(InitializeError::NotAllowed(_))) => {}
@@ -314,7 +401,7 @@ async fn run_queue_raft(
     }
 
     raft.wait(Some(std::time::Duration::from_secs(5)))
-        .current_leader(NODE_ID, "group-1")
+        .current_leader(STANDALONE_RAFT_ID, "group-1")
         .await?;
     raft.wait_for_recovery(Some(std::time::Duration::from_secs(5)))
         .await?;

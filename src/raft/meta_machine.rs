@@ -1,6 +1,7 @@
 //! Raft state machine: applies `meta_sm::apply` and mirrors into `ArcSwap`.
 
 use std::io::{self, Cursor};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
@@ -40,10 +41,15 @@ struct StoredSnapshot {
 pub struct MetaStateMachine {
     inner: Arc<Mutex<Inner>>,
     mirror: Arc<ArcSwap<Meta>>,
+    applied_index: Arc<AtomicU64>,
 }
 
 impl MetaStateMachine {
-    pub fn new(hash_length: usize, mirror: Arc<ArcSwap<Meta>>) -> Self {
+    pub fn new(
+        hash_length: usize,
+        mirror: Arc<ArcSwap<Meta>>,
+        applied_index: Arc<AtomicU64>,
+    ) -> Self {
         let meta = Meta::new(hash_length);
         mirror.store(Arc::new(meta.clone()));
         Self {
@@ -54,6 +60,7 @@ impl MetaStateMachine {
                 snapshot: None,
             })),
             mirror,
+            applied_index,
         }
     }
 }
@@ -111,6 +118,8 @@ impl RaftStateMachine<super::MetaRaftConfig> for MetaStateMachine {
         let mut inner = self.inner.lock().await;
         while let Some((entry, responder)) = entries.try_next().await? {
             inner.last_applied_log = Some(entry.log_id);
+            self.applied_index
+                .store(entry.log_id.index, Ordering::Relaxed);
             let response = match &entry.payload {
                 EntryPayload::Blank => MetaResponse::Applied(meta_sm::ApplyOutcome::Ack),
                 EntryPayload::Normal(cmd) => match meta_sm::apply(&mut inner.meta, cmd.clone()) {
@@ -142,6 +151,9 @@ impl RaftStateMachine<super::MetaRaftConfig> for MetaStateMachine {
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let mut inner = self.inner.lock().await;
         inner.last_applied_log = meta.last_log_id;
+        if let Some(id) = meta.last_log_id {
+            self.applied_index.store(id.index, Ordering::Relaxed);
+        }
         inner.last_membership = meta.last_membership.clone();
         inner.meta = body.meta;
         inner.snapshot = Some(StoredSnapshot {
