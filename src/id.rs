@@ -30,18 +30,18 @@ pub struct Ulid(String);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum IdError {
-    InvalidHash,
-    InvalidTenantId,
+    Hash,
+    TenantId,
     #[allow(dead_code)] // returned by Ulid::to_bytes, which the vectors call
-    InvalidUlid,
+    Ulid,
 }
 
 impl fmt::Display for IdError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            IdError::InvalidHash => write!(f, "invalid hash id"),
-            IdError::InvalidTenantId => write!(f, "invalid tenant id"),
-            IdError::InvalidUlid => write!(f, "invalid ulid"),
+            IdError::Hash => write!(f, "invalid hash id"),
+            IdError::TenantId => write!(f, "invalid tenant id"),
+            IdError::Ulid => write!(f, "invalid ulid"),
         }
     }
 }
@@ -75,8 +75,8 @@ impl Ulid {
     pub fn to_bytes(&self) -> Result<[u8; 16], IdError> {
         let raw = URL_SAFE_NO_PAD
             .decode(self.0.as_bytes())
-            .map_err(|_| IdError::InvalidUlid)?;
-        raw.try_into().map_err(|_| IdError::InvalidUlid)
+            .map_err(|_| IdError::Ulid)?;
+        raw.try_into().map_err(|_| IdError::Ulid)
     }
 }
 
@@ -97,9 +97,9 @@ pub fn parse_tenant_id_str(raw: &str) -> Result<TenantId, IdError> {
     if raw == "0" {
         return Ok(TenantId(0));
     }
-    let n: i64 = raw.parse().map_err(|_| IdError::InvalidTenantId)?;
+    let n: i64 = raw.parse().map_err(|_| IdError::TenantId)?;
     if n < 0 {
-        return Err(IdError::InvalidTenantId);
+        return Err(IdError::TenantId);
     }
     Ok(TenantId(n))
 }
@@ -135,7 +135,7 @@ pub fn encode_base62_fixed(num: i64, length: usize) -> String {
 /// Decodes a fixed-length public id. The length must match `length`.
 pub fn parse_hash_id(hash: &str, length: usize) -> Result<i64, IdError> {
     if hash.len() != length {
-        return Err(IdError::InvalidHash);
+        return Err(IdError::Hash);
     }
     decode_base62(hash)
 }
@@ -146,11 +146,11 @@ fn decode_base62(encoded: &str) -> Result<i64, IdError> {
         let index = ALPHABET
             .iter()
             .position(|c| *c as char == ch)
-            .ok_or(IdError::InvalidHash)?;
+            .ok_or(IdError::Hash)?;
         result = result
             .checked_mul(62)
             .and_then(|v| v.checked_add(index as i64))
-            .ok_or(IdError::InvalidHash)?;
+            .ok_or(IdError::Hash)?;
     }
     Ok(result)
 }
