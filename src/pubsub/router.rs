@@ -1,19 +1,22 @@
-//! Fan-out. The sublist lock is not held while a connection queue is touched.
-
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
-use serde_json::Value;
+use serde_json::{json, Value};
 use slab::Slab;
 
 use crate::auth::Permission;
+use crate::ephemeral::ratelimit::RateLimiter;
 use crate::ephemeral::telemetry::Telemetry;
 use crate::id::{TenantId, Ulid, UlidGenerator};
 use crate::pubsub::conn::{ConnIdx, ConnOut};
 use crate::pubsub::sublist::Sublist;
-use crate::raft::meta_sm::now_rfc3339;
+use crate::raft::meta_sm::{now_rfc3339, MetaStore};
 
 use crate::api::protocol;
+
+const LOGS_CHANNEL: &str = "_logs";
 
 #[derive(Clone, Debug)]
 pub struct PublishResult {
@@ -22,12 +25,38 @@ pub struct PublishResult {
     pub payload_count: usize,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct RateLimited;
+
 pub struct Session {
     pub tenant: TenantId,
     pub permission: Permission,
     pub alias: String,
     pub connection_id: Ulid,
     pub out: ConnOut,
+    pub remote_addr: String,
+    pub user_agent: String,
+    pub created_at: String,
+    pub last_recv_ms: AtomicI64,
+    pub last_sent_ms: AtomicI64,
+    pub messages_sent: AtomicI64,
+    pub messages_recv: AtomicI64,
+    pub bytes_sent: AtomicI64,
+    pub bytes_recv: AtomicI64,
+}
+
+impl Session {
+    pub fn touch_recv(&self, nbytes: usize) {
+        self.messages_recv.fetch_add(1, Ordering::Relaxed);
+        self.bytes_recv.fetch_add(nbytes as i64, Ordering::Relaxed);
+        self.last_recv_ms.store(now_ms(), Ordering::Relaxed);
+    }
+
+    pub fn touch_sent(&self, nbytes: usize) {
+        self.messages_sent.fetch_add(1, Ordering::Relaxed);
+        self.bytes_sent.fetch_add(nbytes as i64, Ordering::Relaxed);
+        self.last_sent_ms.store(now_ms(), Ordering::Relaxed);
+    }
 }
 
 pub struct Hub {
@@ -35,20 +64,26 @@ pub struct Hub {
     conns: Mutex<Slab<Arc<Session>>>,
     ids: Mutex<UlidGenerator>,
     telemetry: Arc<Telemetry>,
+    limiter: Arc<RateLimiter>,
+    meta: MetaStore,
 }
 
 impl Hub {
-    pub fn new(telemetry: Arc<Telemetry>) -> Self {
+    pub fn new(telemetry: Arc<Telemetry>, limiter: Arc<RateLimiter>, meta: MetaStore) -> Self {
         Self {
             sublist: Sublist::new(),
             conns: Mutex::new(Slab::new()),
             ids: Mutex::new(UlidGenerator::new()),
             telemetry,
+            limiter,
+            meta,
         }
     }
 
     pub fn register(&self, session: Arc<Session>) -> ConnIdx {
+        let tenant = session.tenant;
         let idx = self.conns.lock().expect("conns").insert(session);
+        self.telemetry.add_conn(tenant, 1);
         ConnIdx(idx as u32)
     }
 
@@ -66,12 +101,16 @@ impl Hub {
         drop(conns);
         if let Some(session) = session {
             self.sublist.remove_conn(session.tenant, idx);
+            self.refresh_live(session.tenant);
+            self.telemetry.add_conn(session.tenant, -1);
             session.out.disconnect();
         }
     }
 
-    /// Handles one text frame to completion before the caller reads the next.
     pub fn handle_text(&self, idx: ConnIdx, text: &str) {
+        if let Some(session) = self.session(idx) {
+            session.touch_recv(text.len());
+        }
         let value: Value = match serde_json::from_str(text) {
             Ok(value) => value,
             Err(_) => {
@@ -132,10 +171,16 @@ impl Hub {
             );
             return;
         }
-        let sub_id = self.sublist.subscribe(session.tenant, idx, channel);
+        let (sub_id, created) = self.sublist.subscribe_new(session.tenant, idx, channel);
+        if created {
+            self.refresh_live(session.tenant);
+        }
         let _ = session
             .out
             .enqueue(protocol::subscribed(channel, sub_id.as_str()));
+        if created && channel != LOGS_CHANNEL {
+            self.emit_log(session.tenant, "subscription.created", channel);
+        }
     }
 
     fn on_unsubscribe(&self, idx: ConnIdx, value: &Value) {
@@ -155,6 +200,7 @@ impl Hub {
         };
         match self.sublist.unsubscribe(session.tenant, idx, channel) {
             Some(sub_id) => {
+                self.refresh_live(session.tenant);
                 let _ = session
                     .out
                     .enqueue(protocol::unsubscribed(channel, sub_id.as_str()));
@@ -200,15 +246,26 @@ impl Hub {
             .get("messages")
             .cloned()
             .unwrap_or(Value::Array(Vec::new()));
-        let result = self.fanout_publish(session.tenant, channel, &messages, inbound_bytes);
-        let ack = protocol::data(
-            9,
-            result.message_id.as_str(),
-            &result.timestamp,
-            channel,
-            &messages,
-        );
-        let _ = session.out.enqueue(ack);
+        match self.fanout_publish(session.tenant, channel, &messages, inbound_bytes, false) {
+            Ok(result) => {
+                let ack = protocol::data(
+                    9,
+                    result.message_id.as_str(),
+                    &result.timestamp,
+                    channel,
+                    &messages,
+                );
+                let _ = session.out.enqueue(ack);
+            }
+            Err(RateLimited) => self.send(
+                idx,
+                protocol::error(
+                    protocol::ERR_RATE_LIMITED,
+                    "inbound rate limit exceeded",
+                    429,
+                ),
+            ),
+        }
     }
 
     pub fn fanout_publish(
@@ -217,7 +274,11 @@ impl Hub {
         channel: &str,
         messages: &Value,
         inbound_bytes: usize,
-    ) -> PublishResult {
+        skip_telemetry: bool,
+    ) -> Result<PublishResult, RateLimited> {
+        if !skip_telemetry && !self.allow_inbound(tenant) {
+            return Err(RateLimited);
+        }
         let id = self.ids.lock().expect("ids").generate();
         let timestamp = now_rfc3339();
         let payload_count = messages.as_array().map(|a| a.len()).unwrap_or(0);
@@ -230,18 +291,99 @@ impl Hub {
                 .filter_map(|target| conns.get(target.0 as usize).cloned())
                 .collect::<Vec<_>>()
         };
-        self.telemetry.record_publish(tenant, inbound_bytes as i64);
+        if !skip_telemetry {
+            self.telemetry.record_publish(tenant, inbound_bytes as i64);
+        }
         let frame_bytes = broadcast.len() as i64;
         for subscriber in subscribers {
+            if !self.allow_outbound(tenant) {
+                if !skip_telemetry {
+                    self.telemetry.record_drop(tenant);
+                }
+                continue;
+            }
             match subscriber.out.enqueue(broadcast.clone()) {
-                Ok(()) => self.telemetry.record_delivery(tenant, frame_bytes),
-                Err(_) => self.telemetry.record_drop(tenant),
+                Ok(()) => {
+                    if !skip_telemetry {
+                        self.telemetry.record_delivery(tenant, frame_bytes);
+                    }
+                }
+                Err(_) => {
+                    if !skip_telemetry {
+                        self.telemetry.record_drop(tenant);
+                    }
+                }
             }
         }
-        PublishResult {
+        Ok(PublishResult {
             message_id: id,
             timestamp,
             payload_count,
+        })
+    }
+
+    fn emit_log(&self, tenant: TenantId, event: &str, channel: &str) {
+        let messages = json!([{
+            "event": event,
+            "data": { "channel": channel },
+        }]);
+        let _ = self.fanout_publish(tenant, LOGS_CHANNEL, &messages, 0, true);
+    }
+
+    fn allow_inbound(&self, tenant: TenantId) -> bool {
+        self.limiter
+            .allow_inbound(tenant, self.inbound_limit(tenant))
+    }
+
+    fn allow_outbound(&self, tenant: TenantId) -> bool {
+        self.limiter
+            .allow_outbound(tenant, self.outbound_limit(tenant))
+    }
+
+    fn inbound_limit(&self, tenant: TenantId) -> i64 {
+        self.meta
+            .load()
+            .limits(tenant)
+            .map(|l| l.inbound_per_second)
+            .unwrap_or(-1)
+    }
+
+    fn outbound_limit(&self, tenant: TenantId) -> i64 {
+        self.meta
+            .load()
+            .limits(tenant)
+            .map(|l| l.outbound_per_second)
+            .unwrap_or(-1)
+    }
+
+    fn refresh_live(&self, tenant: TenantId) {
+        let (chan, sub) = self.sublist.live_counts(tenant);
+        self.telemetry.set_live(tenant, chan, sub);
+    }
+
+    pub fn list_connections(&self, tenant: TenantId) -> Vec<Arc<Session>> {
+        let conns = self.conns.lock().expect("conns");
+        let mut out: Vec<_> = conns
+            .iter()
+            .filter_map(|(_, session)| {
+                if session.tenant == tenant {
+                    Some(Arc::clone(session))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.connection_id.as_str().cmp(b.connection_id.as_str()));
+        out
+    }
+
+    pub fn list_channels(&self, tenant: TenantId) -> Vec<(String, i64)> {
+        self.sublist.list_channels(tenant)
+    }
+
+    pub fn touch_sent(&self, idx: ConnIdx, nbytes: usize) {
+        if let Some(session) = self.session(idx) {
+            session.touch_sent(nbytes);
         }
     }
 
@@ -265,10 +407,25 @@ impl Hub {
     }
 }
 
-impl Default for Hub {
-    fn default() -> Self {
-        Self::new(Arc::new(Telemetry::new()))
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+pub fn ms_rfc3339(ms: i64) -> String {
+    use time::format_description::well_known::Rfc3339;
+    use time::OffsetDateTime;
+    if ms <= 0 {
+        return now_rfc3339();
     }
+    let secs = ms / 1000;
+    let nanos = ((ms % 1000) * 1_000_000) as i32;
+    let dt = OffsetDateTime::from_unix_timestamp(secs).unwrap_or(OffsetDateTime::UNIX_EPOCH)
+        + time::Duration::nanoseconds(i64::from(nanos));
+    dt.format(&Rfc3339)
+        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".into())
 }
 
 fn action_of(value: &Value) -> Option<i64> {

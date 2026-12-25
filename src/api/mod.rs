@@ -1,5 +1,3 @@
-//! HTTP surfaces. Each listener has its own router.
-
 mod control;
 pub mod protocol;
 mod rest;
@@ -11,6 +9,7 @@ use axum::Json;
 use serde_json::{json, Value};
 
 use crate::config::Config;
+use crate::ephemeral::ratelimit::RateLimiter;
 use crate::ephemeral::telemetry::Telemetry;
 use crate::id::{Ulid, UlidGenerator};
 use crate::pubsub::Hub;
@@ -23,21 +22,32 @@ pub struct AppState {
     pub meta: MetaStore,
     pub queues: Arc<QueueService>,
     pub telemetry: Arc<Telemetry>,
+    pub limiter: Arc<RateLimiter>,
     pub hub: Arc<Hub>,
     pub instance_id: Ulid,
+    pub started_at: String,
+    pub started: std::time::Instant,
 }
 
 impl AppState {
     pub fn new(cfg: Config, meta: MetaStore, queues: Arc<QueueService>) -> Self {
         let instance_id = UlidGenerator::new().generate();
         let telemetry = Arc::new(Telemetry::new());
+        let limiter = Arc::new(RateLimiter::new());
         Self {
             cfg,
+            hub: Arc::new(Hub::new(
+                Arc::clone(&telemetry),
+                Arc::clone(&limiter),
+                meta.clone(),
+            )),
             meta,
             queues,
-            hub: Arc::new(Hub::new(Arc::clone(&telemetry))),
             telemetry,
+            limiter,
             instance_id,
+            started_at: crate::raft::meta_sm::now_rfc3339(),
+            started: std::time::Instant::now(),
         }
     }
 }

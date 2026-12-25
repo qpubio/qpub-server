@@ -1,5 +1,3 @@
-//! Product REST API (`:8111`, `/v1`).
-
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -358,9 +356,13 @@ async fn publish_messages(
         if !authed.permission.allows_publish(channel) {
             return forbidden_publish(channel);
         }
-        let result = app
+        let result = match app
             .hub
-            .fanout_publish(authed.tenant, channel, &messages, inbound);
+            .fanout_publish(authed.tenant, channel, &messages, inbound, false)
+        {
+            Ok(result) => result,
+            Err(crate::pubsub::RateLimited) => return rate_limited(),
+        };
         published.push(publish_dto(channel, &result));
     }
     (StatusCode::CREATED, Json(json!({"published": published}))).into_response()
@@ -448,6 +450,9 @@ async fn enqueue_job(
     if !authed.permission.allows_enqueue(&resource) {
         return forbidden();
     }
+    if !app.limiter.allow_enqueue(authed.tenant, -1) {
+        return rate_limited();
+    }
     match app
         .queues
         .enqueue(authed.tenant, &queue_name, body.payload)
@@ -480,6 +485,9 @@ async fn pull_jobs(
     let resource = format!("queue:{queue_name}");
     if !authed.permission.allows_dequeue(&resource) {
         return forbidden();
+    }
+    if !app.limiter.allow_dequeue(authed.tenant, -1) {
+        return rate_limited();
     }
     if body.worker_id.is_empty() {
         return bad_request("Invalid request body");
@@ -845,6 +853,14 @@ fn parse_duration(raw: &str) -> Option<Duration> {
         }
     }
     None
+}
+
+fn rate_limited() -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        Json(json!({"code": "RATE_LIMITED", "message": "Rate limit exceeded"})),
+    )
+        .into_response()
 }
 
 fn bad_request(msg: &str) -> Response {
