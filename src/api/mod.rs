@@ -41,12 +41,14 @@ impl AppState {
         let instance_id = UlidGenerator::new().generate();
         let telemetry = Arc::new(Telemetry::new());
         let limiter = Arc::new(RateLimiter::new());
+        let mesh_cluster = mesh.as_ref().and_then(|m| m.cluster().cloned());
         Self {
             cfg,
             hub: Arc::new(Hub::new(
                 Arc::clone(&telemetry),
                 Arc::clone(&limiter),
                 meta.clone(),
+                mesh_cluster,
             )),
             meta,
             queues,

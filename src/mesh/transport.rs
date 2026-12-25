@@ -1,4 +1,4 @@
-//! Length-prefixed mesh frames (TCP/TLS). P9 carries heartbeats only.
+//! Length-prefixed mesh frames (TCP/TLS). P9 heartbeats; P10 adds pub/sub ops.
 
 use std::io;
 
@@ -14,6 +14,9 @@ pub enum FrameType {
     Ping = 1,
     Pong = 2,
     Heartbeat = 3,
+    OpSub = 4,
+    OpUnsub = 5,
+    OpMsg = 6,
 }
 
 impl FrameType {
@@ -22,6 +25,9 @@ impl FrameType {
             1 => Some(Self::Ping),
             2 => Some(Self::Pong),
             3 => Some(Self::Heartbeat),
+            4 => Some(Self::OpSub),
+            5 => Some(Self::OpUnsub),
+            6 => Some(Self::OpMsg),
             _ => None,
         }
     }
@@ -52,6 +58,27 @@ impl MeshFrame {
         Self {
             frame_type: FrameType::Heartbeat,
             payload: node_id.into(),
+        }
+    }
+
+    pub fn op_sub(payload: Vec<u8>) -> Self {
+        Self {
+            frame_type: FrameType::OpSub,
+            payload,
+        }
+    }
+
+    pub fn op_unsub(payload: Vec<u8>) -> Self {
+        Self {
+            frame_type: FrameType::OpUnsub,
+            payload,
+        }
+    }
+
+    pub fn op_msg(payload: Vec<u8>) -> Self {
+        Self {
+            frame_type: FrameType::OpMsg,
+            payload,
         }
     }
 

@@ -10,8 +10,11 @@ use crate::auth::Permission;
 use crate::ephemeral::ratelimit::RateLimiter;
 use crate::ephemeral::telemetry::Telemetry;
 use crate::id::{TenantId, Ulid, UlidGenerator};
+use crate::mesh::bridge::InboundMeshMsg;
+use crate::mesh::ops::encode_msg;
+use crate::mesh::{MeshCluster, MeshFrame};
 use crate::pubsub::conn::{ConnIdx, ConnOut};
-use crate::pubsub::sublist::Sublist;
+use crate::pubsub::sublist::{PatternCountDelta, Sublist};
 use crate::raft::meta_sm::{now_rfc3339, MetaStore};
 
 use crate::api::protocol;
@@ -66,10 +69,16 @@ pub struct Hub {
     telemetry: Arc<Telemetry>,
     limiter: Arc<RateLimiter>,
     meta: MetaStore,
+    mesh: Option<MeshCluster>,
 }
 
 impl Hub {
-    pub fn new(telemetry: Arc<Telemetry>, limiter: Arc<RateLimiter>, meta: MetaStore) -> Self {
+    pub fn new(
+        telemetry: Arc<Telemetry>,
+        limiter: Arc<RateLimiter>,
+        meta: MetaStore,
+        mesh: Option<MeshCluster>,
+    ) -> Self {
         Self {
             sublist: Sublist::new(),
             conns: Mutex::new(Slab::new()),
@@ -77,6 +86,7 @@ impl Hub {
             telemetry,
             limiter,
             meta,
+            mesh,
         }
     }
 
@@ -100,7 +110,10 @@ impl Hub {
         };
         drop(conns);
         if let Some(session) = session {
-            self.sublist.remove_conn(session.tenant, idx);
+            let deltas = self.sublist.remove_conn(session.tenant, idx);
+            for (pattern, delta) in deltas {
+                self.notify_pattern_delta(session.tenant, &pattern, delta);
+            }
             self.refresh_live(session.tenant);
             self.telemetry.add_conn(session.tenant, -1);
             session.out.disconnect();
@@ -171,7 +184,10 @@ impl Hub {
             );
             return;
         }
-        let (sub_id, created) = self.sublist.subscribe_new(session.tenant, idx, channel);
+        let (sub_id, created, delta) = self.sublist.subscribe_new(session.tenant, idx, channel);
+        if let Some(delta) = delta {
+            self.notify_pattern_delta(session.tenant, channel, delta);
+        }
         if created {
             self.refresh_live(session.tenant);
         }
@@ -199,13 +215,16 @@ impl Hub {
             return;
         };
         match self.sublist.unsubscribe(session.tenant, idx, channel) {
-            Some(sub_id) => {
+            (Some(sub_id), delta) => {
+                if let Some(d) = delta {
+                    self.notify_pattern_delta(session.tenant, channel, d);
+                }
                 self.refresh_live(session.tenant);
                 let _ = session
                     .out
                     .enqueue(protocol::unsubscribed(channel, sub_id.as_str()));
             }
-            None => self.send(
+            (None, _) => self.send(
                 idx,
                 protocol::error(
                     protocol::ERR_SUBSCRIPTION_CLOSED,
@@ -246,7 +265,14 @@ impl Hub {
             .get("messages")
             .cloned()
             .unwrap_or(Value::Array(Vec::new()));
-        match self.fanout_publish(session.tenant, channel, &messages, inbound_bytes, false) {
+        match self.fanout_publish(
+            session.tenant,
+            channel,
+            &messages,
+            inbound_bytes,
+            false,
+            false,
+        ) {
             Ok(result) => {
                 let ack = protocol::data(
                     9,
@@ -268,6 +294,35 @@ impl Hub {
         }
     }
 
+    pub fn deliver_from_mesh(&self, msg: InboundMeshMsg) {
+        let tenant = msg.tenant;
+        let channel = msg.channel;
+        let broadcast = msg.frame;
+        let targets = self.sublist.matches(tenant, &channel);
+        let subscribers = {
+            let conns = self.conns.lock().expect("conns");
+            targets
+                .into_iter()
+                .filter_map(|target| conns.get(target.0 as usize).cloned())
+                .collect::<Vec<_>>()
+        };
+        let frame_bytes = broadcast.len() as i64;
+        for subscriber in subscribers {
+            if !self.allow_outbound(tenant) {
+                self.telemetry.record_drop(tenant);
+                continue;
+            }
+            match subscriber.out.enqueue(broadcast.clone()) {
+                Ok(()) => {
+                    self.telemetry.record_delivery(tenant, frame_bytes);
+                }
+                Err(_) => {
+                    self.telemetry.record_drop(tenant);
+                }
+            }
+        }
+    }
+
     pub fn fanout_publish(
         &self,
         tenant: TenantId,
@@ -275,6 +330,7 @@ impl Hub {
         messages: &Value,
         inbound_bytes: usize,
         skip_telemetry: bool,
+        from_mesh: bool,
     ) -> Result<PublishResult, RateLimited> {
         if !skip_telemetry && !self.allow_inbound(tenant) {
             return Err(RateLimited);
@@ -315,6 +371,14 @@ impl Hub {
                 }
             }
         }
+        if !from_mesh {
+            if let Some(mesh) = self.mesh.as_ref() {
+                let peers = mesh.peers_for_channel(tenant, channel);
+                let payload = encode_msg(tenant, channel, broadcast.as_ref());
+                let wire = MeshFrame::op_msg(payload).encode();
+                mesh.send_msg_to_peers(peers, wire);
+            }
+        }
         Ok(PublishResult {
             message_id: id,
             timestamp,
@@ -327,7 +391,7 @@ impl Hub {
             "event": event,
             "data": { "channel": channel },
         }]);
-        let _ = self.fanout_publish(tenant, LOGS_CHANNEL, &messages, 0, true);
+        let _ = self.fanout_publish(tenant, LOGS_CHANNEL, &messages, 0, true, false);
     }
 
     fn allow_inbound(&self, tenant: TenantId) -> bool {
@@ -354,6 +418,16 @@ impl Hub {
             .limits(tenant)
             .map(|l| l.outbound_per_second)
             .unwrap_or(-1)
+    }
+
+    fn notify_pattern_delta(&self, tenant: TenantId, pattern: &str, delta: PatternCountDelta) {
+        let Some(mesh) = self.mesh.as_ref() else {
+            return;
+        };
+        match delta {
+            PatternCountDelta::Gained => mesh.on_local_sub(tenant, pattern),
+            PatternCountDelta::Lost => mesh.on_local_unsub(tenant, pattern),
+        }
     }
 
     fn refresh_live(&self, tenant: TenantId) {

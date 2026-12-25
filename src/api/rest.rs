@@ -356,13 +356,14 @@ async fn publish_messages(
         if !authed.permission.allows_publish(channel) {
             return forbidden_publish(channel);
         }
-        let result = match app
-            .hub
-            .fanout_publish(authed.tenant, channel, &messages, inbound, false)
-        {
-            Ok(result) => result,
-            Err(crate::pubsub::RateLimited) => return rate_limited(),
-        };
+        let result =
+            match app
+                .hub
+                .fanout_publish(authed.tenant, channel, &messages, inbound, false, false)
+            {
+                Ok(result) => result,
+                Err(crate::pubsub::RateLimited) => return rate_limited(),
+            };
         published.push(publish_dto(channel, &result));
     }
     (StatusCode::CREATED, Json(json!({"published": published}))).into_response()

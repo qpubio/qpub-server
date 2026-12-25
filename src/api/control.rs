@@ -998,10 +998,16 @@ async fn get_metrics(State(app): State<AppState>) -> Response {
     let mut stats = app.telemetry.rollup();
     stats.insert("raft_log_syncs".into(), syncs as i64);
     stats.insert("raft_proposals".into(), proposals as i64);
+    let mesh = app
+        .mesh
+        .as_ref()
+        .and_then(|m| m.cluster())
+        .map(|c| c.metrics_json());
     Json(serde_json::json!({
         "instance_id": app.instance_id.as_str(),
         "tenant_count": tenant_count,
         "stats": stats,
+        "mesh": mesh,
         "collected_at": crate::raft::meta_sm::now_rfc3339(),
     }))
     .into_response()

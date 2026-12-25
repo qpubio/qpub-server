@@ -40,3 +40,7 @@ rustls-pemfile = "2"
 openraft-memstore = "0.10.2"
 tempfile = "3"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
+tokio-tungstenite = "0.26"
+futures-util = "0.3"
+base64 = "0.22"
+http = "1"
