@@ -22,6 +22,9 @@ logs/
 tmp/
 vendor/
 
+# Local agent decision logs (show-me-your-work), not ship artifacts
+.audit/
+
 # Coverage
 coverage.out
 coverage.html
