@@ -243,10 +243,10 @@ async fn run_mesh(
             let mesh = inbound_ctx.clone();
             let local_id = inbound_local_id.clone();
             tokio::spawn(async move {
-                let Ok(mut tls_stream) = acceptor.accept(stream).await else {
+                let Ok(tls_stream) = acceptor.accept(stream).await else {
                     return;
                 };
-                if let Err(err) = serve_inbound(&mut tls_stream, mesh, &local_id).await {
+                if let Err(err) = serve_inbound(tls_stream, mesh, &local_id).await {
                     eprintln!("mesh inbound: {err}");
                 }
             });
@@ -256,18 +256,24 @@ async fn run_mesh(
     if let Some(mut from_raft) = raft_from_raft {
         let peers_out = Arc::clone(&tcp_peers);
         let metrics_out = Arc::clone(&ctx.metrics);
-        let _pending_out = ctx.raft_pending.clone().expect("raft pending");
+        let pending_out = ctx.raft_pending.clone().expect("raft pending");
         tokio::spawn(async move {
             while let Some(job) = from_raft.recv().await {
                 let RpcToMesh::Send { peer, envelope } = job;
+                let correlation_id = envelope.correlation_id;
                 let Ok(payload) = envelope.encode() else {
+                    pending_out.fail(correlation_id);
                     continue;
                 };
                 let wire = MeshFrame::op_raft_rpc(payload).encode();
                 let guard = peers_out.lock().await;
-                if let Some(link) = guard.get(&peer) {
+                let sent = guard
+                    .get(&peer)
+                    .is_some_and(|link| link.write_tx.try_send(wire).is_ok());
+                if sent {
                     metrics_out.record_sent(&peer, FrameType::OpRaftRpc);
-                    let _ = link.write_tx.try_send(wire);
+                } else {
+                    pending_out.fail(correlation_id);
                 }
             }
         });
@@ -405,7 +411,7 @@ async fn connect_peer(
     let _ = write_tx.try_send(MeshFrame::ping().encode());
     let _ = write_tx.try_send(MeshFrame::heartbeat(local_node_id.as_bytes()).encode());
     tokio::spawn(peer_writer(write_half, write_rx));
-    tokio::spawn(peer_reader(read_half, node_id, ctx));
+    tokio::spawn(peer_reader(read_half, node_id, ctx, write_tx));
 }
 
 async fn peer_writer(
@@ -423,6 +429,7 @@ async fn peer_reader(
     mut reader: tokio::io::ReadHalf<tokio_rustls::client::TlsStream<TcpStream>>,
     node_id: String,
     ctx: MeshCtx,
+    reply_tx: mpsc::Sender<Vec<u8>>,
 ) {
     let mut dec = FrameDecoder::default();
     let mut read_buf = [0u8; 4096];
@@ -432,7 +439,9 @@ async fn peer_reader(
             Ok(n) => {
                 dec.push(&read_buf[..n]);
                 while let Ok(Some(frame)) = dec.next_frame() {
-                    if let Err(err) = dispatch_frame(frame, node_id.as_str(), &ctx, None).await {
+                    if let Err(err) =
+                        dispatch_frame(frame, node_id.as_str(), &ctx, Some(reply_tx.clone())).await
+                    {
                         eprintln!("mesh peer_reader {node_id}: {err}");
                     }
                 }
@@ -443,17 +452,19 @@ async fn peer_reader(
 }
 
 async fn serve_inbound(
-    tls: &mut tokio_rustls::server::TlsStream<TcpStream>,
+    tls: tokio_rustls::server::TlsStream<TcpStream>,
     ctx: MeshCtx,
     local_node_id: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    tls.write_all(&MeshFrame::heartbeat(local_node_id.as_bytes()).encode())
-        .await?;
+    let (mut reader, write_half) = tokio::io::split(tls);
+    let (write_tx, write_rx) = mpsc::channel::<Vec<u8>>(32);
+    tokio::spawn(inbound_writer(write_half, write_rx));
+    let _ = write_tx.try_send(MeshFrame::heartbeat(local_node_id.as_bytes()).encode());
     let mut dec = FrameDecoder::default();
     let mut read_buf = [0u8; 4096];
     let mut peer_id: Option<String> = None;
     loop {
-        let n = tls.read(&mut read_buf).await?;
+        let n = reader.read(&mut read_buf).await?;
         if n == 0 {
             break;
         }
@@ -470,23 +481,35 @@ async fn serve_inbound(
             {
                 continue;
             }
-            dispatch_frame(frame, peer, &ctx, Some(tls)).await?;
+            let is_ping = frame.frame_type == FrameType::Ping;
+            dispatch_frame(frame, peer, &ctx, Some(write_tx.clone())).await?;
+            if is_ping {
+                let _ = write_tx.try_send(MeshFrame::pong().encode());
+            }
         }
     }
     Ok(())
+}
+
+async fn inbound_writer(
+    mut writer: tokio::io::WriteHalf<tokio_rustls::server::TlsStream<TcpStream>>,
+    mut write_rx: mpsc::Receiver<Vec<u8>>,
+) {
+    while let Some(bytes) = write_rx.recv().await {
+        if writer.write_all(&bytes).await.is_err() {
+            break;
+        }
+    }
 }
 
 async fn dispatch_frame(
     frame: MeshFrame,
     peer_id: &str,
     ctx: &MeshCtx,
-    inbound_tls: Option<&mut tokio_rustls::server::TlsStream<TcpStream>>,
+    reply_tx: Option<mpsc::Sender<Vec<u8>>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     match frame.frame_type {
         FrameType::Ping => {
-            if let Some(tls) = inbound_tls {
-                tls.write_all(&MeshFrame::pong().encode()).await?;
-            }
             return Ok(());
         }
         FrameType::Pong => return Ok(()),
@@ -508,25 +531,26 @@ async fn dispatch_frame(
             let Some(tx) = &ctx.raft_to_raft else {
                 return Ok(());
             };
-            let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+            let (done_tx, reply_rx) = tokio::sync::oneshot::channel();
             if tx
                 .send(RpcToRaft {
                     from_peer: peer_id.to_string(),
                     envelope: env,
-                    reply: reply_tx,
+                    reply: done_tx,
                 })
                 .await
                 .is_err()
             {
                 return Ok(());
             }
-            if let Ok(resp) = reply_rx.await {
-                if let Ok(payload) = resp.encode() {
-                    if let Some(tls) = inbound_tls {
-                        tls.write_all(&MeshFrame::op_raft_rpc(payload).encode())
-                            .await?;
+            if let Some(out) = reply_tx {
+                tokio::spawn(async move {
+                    if let Ok(resp) = reply_rx.await {
+                        if let Ok(payload) = resp.encode() {
+                            let _ = out.try_send(MeshFrame::op_raft_rpc(payload).encode());
+                        }
                     }
-                }
+                });
             }
             return Ok(());
         }

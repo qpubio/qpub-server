@@ -32,7 +32,8 @@ use crate::config::FsyncMode;
 use crate::mesh::raft_bridge::RpcToRaft;
 
 use super::cluster::{
-    drain_mesh_inbound, sync_membership_loop, MeshRaftNetworkFactory, MetaClusterState,
+    drain_mesh_inbound, sync_membership_loop, watch_leader_loop, MeshRaftNetworkFactory,
+    MetaClusterState,
 };
 use super::log_store::LogStore;
 use super::meta_machine::MetaStateMachine;
@@ -55,7 +56,7 @@ const RAFT_OP_QUEUE: usize = 64;
 pub struct MetaClusterStart {
     pub cluster: MetaClusterState,
     pub mesh_inbound_rx: tokio::sync::mpsc::Receiver<RpcToRaft>,
-    /// True when this node should bootstrap a new Group 0 (`SEEDS` empty).
+    /// True when `CLUSTER_BOOTSTRAP` is set. Joiners leave this false.
     pub bootstrap_voter: bool,
 }
 
@@ -167,14 +168,18 @@ struct MetaRaftThreadArgs {
     ready: oneshot::Sender<MetaStore>,
 }
 
-fn run_raft_thread(args: MetaRaftThreadArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+fn run_raft_thread(
+    args: MetaRaftThreadArgs,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     rt.block_on(async move { run_raft(args).await })
 }
 
-async fn run_raft(args: MetaRaftThreadArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn run_raft(
+    args: MetaRaftThreadArgs,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let MetaRaftThreadArgs {
         path,
         fsync,
@@ -206,6 +211,12 @@ async fn run_raft(args: MetaRaftThreadArgs) -> Result<(), Box<dyn std::error::Er
         .map(|c| c.cluster.raft_id)
         .unwrap_or(STANDALONE_RAFT_ID);
 
+    let mut log_probe = log_store.clone();
+    let stored = openraft::storage::RaftLogStorage::get_log_state(&mut log_probe)
+        .await
+        .map_err(|e| format!("group-0 log state: {e}"))?;
+    let has_stored_state = stored.last_log_id.is_some();
+
     let raft = if let Some(ref start) = cluster_start {
         Raft::new(
             raft_id,
@@ -230,7 +241,7 @@ async fn run_raft(args: MetaRaftThreadArgs) -> Result<(), Box<dyn std::error::Er
         .as_ref()
         .map(|c| c.bootstrap_voter)
         .unwrap_or(true);
-    if cluster_start.is_none() || bootstrap {
+    if (cluster_start.is_none() || bootstrap) && !has_stored_state {
         let mut nodes: BTreeMap<u64, NodeInfo> = BTreeMap::new();
         nodes.insert(raft_id, NodeInfo::default());
         let voters = std::collections::BTreeSet::from([raft_id]);
@@ -246,7 +257,7 @@ async fn run_raft(args: MetaRaftThreadArgs) -> Result<(), Box<dyn std::error::Er
             raft.wait(Some(std::time::Duration::from_secs(5)))
                 .current_leader(raft_id, "group-0")
                 .await?;
-            raft.wait_for_recovery(Some(std::time::Duration::from_secs(15)))
+            raft.wait_for_recovery(Some(std::time::Duration::from_secs(5)))
                 .await?;
         }
         Some(start) if start.bootstrap_voter => {
@@ -279,21 +290,18 @@ async fn run_raft(args: MetaRaftThreadArgs) -> Result<(), Box<dyn std::error::Er
 
     if let Some(start) = cluster_start {
         let cluster = start.cluster.clone();
+        let raft_lead = raft.clone();
+        tokio::spawn(watch_leader_loop(raft_lead, cluster.clone()));
         let raft_bg = raft.clone();
         tokio::spawn(sync_membership_loop(raft_bg, cluster.clone()));
         let raft_in = raft.clone();
         tokio::spawn(drain_mesh_inbound(raft_in, start.mesh_inbound_rx, cluster));
     }
 
-    loop {
-        tokio::select! {
-            write = raft_rx.recv() => {
-                let Some(write) = write else { break };
-                let RaftWrite { cmd, reply } = write;
-                let result = client_write(&raft, cmd).await;
-                let _ = reply.send(result);
-            }
-        }
+    while let Some(write) = raft_rx.recv().await {
+        let RaftWrite { cmd, reply } = write;
+        let result = client_write(&raft, cmd).await;
+        let _ = reply.send(result);
     }
     Ok(())
 }
@@ -305,10 +313,8 @@ pub(crate) async fn client_write(
     let response = raft
         .client_write(cmd)
         .await
-        .map_err(|_| ApplyError::InvalidTenant)?
-        .data
-        .clone();
-    match response {
+        .map_err(|_| ApplyError::Unavailable)?;
+    match response.data {
         MetaResponse::Applied(outcome) => Ok(outcome),
         MetaResponse::Rejected(err) => Err(err),
     }

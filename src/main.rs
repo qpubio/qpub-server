@@ -50,7 +50,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some(MetaClusterStart {
             cluster,
             mesh_inbound_rx: raft_mesh_inbound_rx,
-            bootstrap_voter: mesh_cfg.seeds.is_empty(),
+            bootstrap_voter: mesh_cfg.bootstrap && mesh_cfg.seeds.is_empty(),
         })
     } else {
         None

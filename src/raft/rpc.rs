@@ -78,7 +78,14 @@ impl OpRaftRpcEnvelope {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, bincode::Error> {
-        bincode::deserialize(bytes)
+        let env: Self = bincode::deserialize(bytes)?;
+        if env.version != RPC_WIRE_VERSION {
+            return Err(bincode::Error::new(bincode::ErrorKind::Custom(format!(
+                "unsupported raft rpc version {}",
+                env.version
+            ))));
+        }
+        Ok(env)
     }
 }
 
@@ -118,8 +125,6 @@ mod tests {
 
     #[test]
     fn forward_meta_round_trip() {
-        use crate::id::TenantId;
-        let cmd = MetaCommand::CreateTenant { id: TenantId(7) };
         let env = OpRaftRpcEnvelope::response(
             "node-2",
             9,

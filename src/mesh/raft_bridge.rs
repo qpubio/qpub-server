@@ -47,6 +47,16 @@ impl RaftRpcPending {
             .insert(id, tx);
     }
 
+    pub fn forget(&self, id: u64) {
+        self.waiters.lock().expect("raft rpc pending").remove(&id);
+    }
+
+    pub fn fail(&self, id: u64) {
+        if let Some(tx) = self.waiters.lock().expect("raft rpc pending").remove(&id) {
+            let _ = tx.send(Err(()));
+        }
+    }
+
     pub fn complete_response(&self, env: OpRaftRpcEnvelope) -> bool {
         if !env.is_response {
             return false;

@@ -38,6 +38,8 @@ pub struct MeshRuntimeConfig {
     pub port_mesh_udp: u16,
     pub seeds: Vec<SeedSpec>,
     pub tls_insecure: bool,
+    /// When true, this node initializes Group 0 as the first voter.
+    pub bootstrap: bool,
 }
 
 /// Listener ports and the control-plane token.
@@ -89,6 +91,7 @@ impl Config {
                 port_mesh_udp: port("PORT_MESH_UDP", 8152),
                 seeds: parse_seeds(&seeds_raw),
                 tls_insecure: env_bool("MESH_TLS_INSECURE", true),
+                bootstrap: env_bool("CLUSTER_BOOTSTRAP", false),
             })
         } else {
             None

@@ -7,6 +7,8 @@ use crc32fast::Hasher as Crc32;
 
 /// Wire version for `MeshFrame`.
 pub const FRAME_VERSION: u8 = 1;
+/// Reject frames larger than this (snapshot install is one frame).
+pub const MAX_FRAME_BODY: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -147,6 +149,7 @@ impl MeshFrame {
 #[derive(Debug, PartialEq, Eq)]
 pub enum FrameError {
     Truncated,
+    TooLarge(usize),
     TrailingBytes,
     BadVersion(u8),
     UnknownType(u8),
@@ -157,6 +160,7 @@ impl std::fmt::Display for FrameError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Truncated => write!(f, "truncated frame"),
+            Self::TooLarge(n) => write!(f, "frame body {n} exceeds max"),
             Self::TrailingBytes => write!(f, "trailing bytes after frame"),
             Self::BadVersion(v) => write!(f, "unsupported frame version {v}"),
             Self::UnknownType(t) => write!(f, "unknown frame type {t}"),
@@ -190,6 +194,9 @@ impl FrameDecoder {
             return Ok(None);
         }
         let body_len = u32::from_be_bytes(self.buf[..4].try_into().unwrap()) as usize;
+        if body_len > MAX_FRAME_BODY {
+            return Err(FrameError::TooLarge(body_len));
+        }
         let total = 4 + body_len;
         if self.buf.len() < total {
             return Ok(None);

@@ -145,6 +145,8 @@ pub enum ApplyError {
     UnknownTenant,
     InvalidName,
     UnknownKey,
+    /// No Group 0 leader, forward timed out, or this node cannot propose.
+    Unavailable,
 }
 
 impl Meta {
@@ -357,6 +359,13 @@ fn create_key(
     if name.is_empty() {
         return Err(ApplyError::InvalidName);
     }
+    if let Some(existing) = meta
+        .keys
+        .values()
+        .find(|k| k.tenant == tenant && k.secret == secret)
+    {
+        return Ok(ApplyOutcome::Key(existing.clone()));
+    }
     let internal_id = meta.next_key_id;
     meta.next_key_id += 1;
     let key = ApiKey {
@@ -445,23 +454,14 @@ impl MetaStore {
 
     pub async fn apply(&self, cmd: MetaCommand) -> Result<ApplyOutcome, ApplyError> {
         if let Some(cluster) = &self.cluster {
-            for _ in 0..8 {
-                let leader = cluster
-                    .current_leader
-                    .load(std::sync::atomic::Ordering::Relaxed);
-                if leader != 0 && leader != cluster.raft_id {
-                    if let Ok(Ok(outcome)) = tokio::time::timeout(
-                        std::time::Duration::from_secs(2),
-                        super::cluster::forward_meta_to_leader(cluster, leader, cmd.clone()),
-                    )
-                    .await
-                    {
-                        return Ok(outcome);
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                    continue;
-                }
-                break;
+            let leader = cluster
+                .current_leader
+                .load(std::sync::atomic::Ordering::Relaxed);
+            if leader == 0 {
+                return Err(ApplyError::Unavailable);
+            }
+            if leader != cluster.raft_id {
+                return super::cluster::forward_meta_to_leader(cluster, leader, cmd).await;
             }
         }
         self.raft_proposals
@@ -473,8 +473,8 @@ impl MetaStore {
                 reply: reply_tx,
             })
             .await
-            .map_err(|_| ApplyError::InvalidTenant)?;
-        reply_rx.await.map_err(|_| ApplyError::InvalidTenant)?
+            .map_err(|_| ApplyError::Unavailable)?;
+        reply_rx.await.map_err(|_| ApplyError::Unavailable)?
     }
 
     pub fn load(&self) -> Arc<Meta> {
@@ -538,6 +538,28 @@ mod snapshot_tests {
 mod tests {
     use super::*;
     use crate::auth::wildcard_permission;
+
+    #[test]
+    fn create_key_same_secret_is_idempotent() {
+        let mut meta = Meta::new(11);
+        apply(&mut meta, MetaCommand::CreateTenant { id: TenantId(3) }).unwrap();
+        let cmd = MetaCommand::CreateKey {
+            tenant: TenantId(3),
+            name: "k".into(),
+            secret: "same-secret".into(),
+            permission: wildcard_permission(),
+            status: KeyStatus::Active,
+            expires_at: None,
+        };
+        let ApplyOutcome::Key(a) = apply(&mut meta, cmd.clone()).unwrap() else {
+            panic!("key");
+        };
+        let ApplyOutcome::Key(b) = apply(&mut meta, cmd).unwrap() else {
+            panic!("key");
+        };
+        assert_eq!(a.internal_id, b.internal_id);
+        assert_eq!(a.public_id, b.public_id);
+    }
 
     #[test]
     fn second_create_keeps_a_single_tenant() {
