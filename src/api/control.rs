@@ -189,6 +189,7 @@ async fn create_tenant(
             .into_response(),
         Ok(_) => internal(),
         Err(ApplyError::InvalidTenant) => bad_request("invalid tenant id"),
+        Err(ApplyError::Unavailable) => unavailable(),
         Err(_) => internal(),
     }
 }
@@ -253,6 +254,7 @@ async fn set_limits(
         .into_response(),
         Ok(_) => internal(),
         Err(ApplyError::UnknownTenant) => not_found("tenant not found"),
+        Err(ApplyError::Unavailable) => unavailable(),
         Err(_) => internal(),
     }
 }
@@ -309,6 +311,7 @@ async fn create_key(
         Ok(_) => internal(),
         Err(ApplyError::InvalidName) => bad_request("name is required"),
         Err(ApplyError::UnknownTenant) => not_found("tenant not found"),
+        Err(ApplyError::Unavailable) => unavailable(),
         Err(_) => internal(),
     }
 }
@@ -476,6 +479,7 @@ async fn update_key(
         Err(ApplyError::InvalidName) => bad_request("name is required"),
         Err(ApplyError::UnknownKey) => not_found("api key not found"),
         Err(ApplyError::UnknownTenant) => not_found("tenant not found"),
+        Err(ApplyError::Unavailable) => unavailable(),
         Err(_) => internal(),
     }
 }
@@ -505,6 +509,7 @@ async fn delete_key(
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(ApplyError::UnknownKey) => not_found("api key not found"),
         Err(ApplyError::UnknownTenant) => not_found("tenant not found"),
+        Err(ApplyError::Unavailable) => unavailable(),
         Err(_) => internal(),
     }
 }
@@ -528,6 +533,7 @@ async fn delete_tenant(State(app): State<AppState>, Path(id): Path<String>) -> R
             .into_response(),
         Ok(_) => internal(),
         Err(ApplyError::UnknownTenant) => not_found("tenant not found"),
+        Err(ApplyError::Unavailable) => unavailable(),
         Err(_) => internal(),
     }
 }
@@ -857,7 +863,7 @@ async fn get_server(State(app): State<AppState>) -> Response {
             })
             .collect::<Vec<_>>()
     });
-    Json(json!({
+    let mut doc = json!({
         "instance_id": app.instance_id.as_str(),
         "server_id": server_id,
         "vm_name": vm_name,
@@ -867,8 +873,16 @@ async fn get_server(State(app): State<AppState>) -> Response {
         "cluster_mode": cluster_mode,
         "node_id": node_id,
         "members": members,
-    }))
-    .into_response()
+        "group0_applied_index": app.meta.group0_applied_index(),
+        "group0_auth": "local_applied_mirror",
+    });
+    if let Some(leader) = app.meta.group0_leader_raft_id() {
+        doc["group0_leader_raft_id"] = json!(leader);
+    }
+    if let Some(rid) = app.meta.group0_raft_id() {
+        doc["group0_raft_id"] = json!(rid);
+    }
+    Json(doc).into_response()
 }
 
 async fn harvest_stats(State(app): State<AppState>) -> Response {
@@ -1097,6 +1111,14 @@ fn internal() -> Response {
     (
         StatusCode::INTERNAL_SERVER_ERROR,
         Json(json!({"code": "INTERNAL_ERROR", "message": "internal error"})),
+    )
+        .into_response()
+}
+
+fn unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({"code": "UNAVAILABLE", "message": "metadata unavailable"})),
     )
         .into_response()
 }
