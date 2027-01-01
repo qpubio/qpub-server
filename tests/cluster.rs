@@ -1325,6 +1325,10 @@ fn p12_parked_pull_wakes_across_nodes() {
     assert!(!jobs.is_empty(), "parked puller got no job (wake lost)");
     assert_eq!(jobs[0].2, 777, "unexpected job payload");
     assert!(
+        elapsed >= Duration::from_millis(700),
+        "pull returned before the remote enqueue ({elapsed:?})"
+    );
+    assert!(
         elapsed < Duration::from_secs(7),
         "woke only at deadline ({elapsed:?}); cross-node wake did not fire"
     );
@@ -1606,15 +1610,14 @@ fn p12_queue_exactly_once_across_shard_leader_kill() {
     };
     let want = produced.load(Ordering::SeqCst);
     assert!(
+        want >= total,
+        "produced {want} successful 201s, want at least {total} seqs"
+    );
+    assert!(
         completed as usize >= want,
         "server completed {completed} jobs, want at least {want} successful 201s"
     );
     assert_eq!(active, 0, "no active jobs left on server");
-    if completed as usize > want || want > total {
-        eprintln!(
-            "P12 duplicate enqueue detection: {want} successful 201s, {completed} completed, {total} seqs"
-        );
-    }
 
     let window = err_window.lock().unwrap();
     let window_ms = match (window.0, window.1) {
@@ -1687,31 +1690,69 @@ fn p12_shard_restart_recovers_enqueued_job() {
         .unwrap();
     assert_eq!(q_enqueue(&client, 14111, &auth, "restartq", 42), 201);
 
-    let pid = n1._child.id();
+    let shard = queue_shard_for(tenant, "restartq", shards);
+    let leader = shard_leader_ids(n1.control_port)
+        .get(shard)
+        .copied()
+        .flatten()
+        .expect("restartq shard leader");
+    let (victim, data, name, control, rest, ws, tcp, udp) =
+        if node_raft_id(n1.control_port) == Some(leader) {
+            (
+                &n1,
+                n1_data.path(),
+                "node-1",
+                14091,
+                14111,
+                14131,
+                14151,
+                14152,
+            )
+        } else if node_raft_id(n2.control_port) == Some(leader) {
+            (
+                &n2,
+                n2_data.path(),
+                "node-2",
+                14191,
+                14211,
+                14231,
+                14251,
+                14252,
+            )
+        } else {
+            (
+                &n3,
+                n3_data.path(),
+                "node-3",
+                14291,
+                14311,
+                14331,
+                14351,
+                14352,
+            )
+        };
+    let pid = victim._child.id();
     Command::new("kill")
         .args(["-9", &pid.to_string()])
         .status()
         .expect("kill");
     let restarted = Node::spawn_reusing_data_sharded(
-        "node-1",
-        14091,
-        14111,
-        14131,
-        14151,
-        14152,
-        &seed_all,
-        n1_data.path(),
-        shards,
+        name, control, rest, ws, tcp, udp, &seed_all, data, shards,
     );
     restarted.wait_healthy();
-    wait_alive(n2.control_port, 3, Duration::from_secs(30));
+    let survivor = if n1.control_port == control {
+        n2.control_port
+    } else {
+        n1.control_port
+    };
+    wait_alive(survivor, 3, Duration::from_secs(30));
     wait_all_shards_have_leader(
-        &[restarted.control_port, n2.control_port, n3.control_port],
+        &[n1.control_port, n2.control_port, n3.control_port],
         shards,
         Duration::from_secs(60),
     );
     wait_all_shards_replicated(
-        &[restarted.control_port, n2.control_port, n3.control_port],
+        &[n1.control_port, n2.control_port, n3.control_port],
         shards,
         3,
         Duration::from_secs(90),
@@ -1735,6 +1776,16 @@ fn p12_shard_restart_recovers_enqueued_job() {
         std::thread::sleep(Duration::from_millis(200));
     }
     assert_eq!(acked, 200, "ack after shard restart");
+}
+
+fn queue_shard_for(tenant: i64, queue: &str, shards: usize) -> usize {
+    if shards <= 1 {
+        return 0;
+    }
+    let mut bytes = Vec::with_capacity(8 + queue.len());
+    bytes.extend_from_slice(&tenant.to_le_bytes());
+    bytes.extend_from_slice(queue.as_bytes());
+    (xxhash_rust::xxh64::xxh64(&bytes, 0) % (shards as u64)) as usize
 }
 
 fn loop_pull(

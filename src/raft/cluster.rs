@@ -800,12 +800,10 @@ fn preferred_leader_node(shard: usize, nodes_sorted: &[String]) -> Option<String
     }
 }
 
-fn placement_nodes(members: &LiveMemberSet) -> Vec<String> {
-    let mut nodes: Vec<String> = members
-        .members
+fn placement_nodes(voters: &BTreeSet<u64>, id_by_raft: &HashMap<u64, String>) -> Vec<String> {
+    let mut nodes: Vec<String> = voters
         .iter()
-        .filter(|m| m.state != MemberState::Down)
-        .map(|m| m.node_id.clone())
+        .filter_map(|id| id_by_raft.get(id).cloned())
         .collect();
     nodes.sort();
     nodes.dedup();
@@ -830,6 +828,7 @@ pub async fn queue_sync_membership_loop(raft: QueueRaft, state: QueueShardCluste
         let metrics = raft.metrics().borrow_watched().clone();
         store_queue_leader(&state, metrics.current_leader);
         if metrics.current_leader != Some(state.raft_id) {
+            transfer_backoff = Duration::from_secs(1);
             continue;
         }
         let membership = metrics.membership_config.membership();
@@ -860,7 +859,8 @@ pub async fn queue_sync_membership_loop(raft: QueueRaft, state: QueueShardCluste
             }
             None => {}
         }
-        let placed = placement_nodes(&members);
+        let id_by_raft = state.id_by_raft.lock().expect("id_by_raft").clone();
+        let placed = placement_nodes(&voters, &id_by_raft);
         if let Some(pref) = preferred_leader_node(state.shard, &placed) {
             let pref_raft = raft_node_id(&pref);
             if pref_raft != state.raft_id
@@ -868,16 +868,9 @@ pub async fn queue_sync_membership_loop(raft: QueueRaft, state: QueueShardCluste
                 && node_is_alive(&members, &pref)
                 && tokio::time::Instant::now() >= next_transfer
             {
-                match raft.trigger().transfer_leader(pref_raft).await {
-                    Ok(()) => {
-                        transfer_backoff = Duration::from_secs(1);
-                        next_transfer = tokio::time::Instant::now();
-                    }
-                    Err(_) => {
-                        next_transfer = tokio::time::Instant::now() + transfer_backoff;
-                        transfer_backoff = (transfer_backoff * 2).min(Duration::from_secs(16));
-                    }
-                }
+                let _ = raft.trigger().transfer_leader(pref_raft).await;
+                next_transfer = tokio::time::Instant::now() + transfer_backoff;
+                transfer_backoff = (transfer_backoff * 2).min(Duration::from_secs(16));
             }
         }
     }
@@ -936,10 +929,43 @@ mod tests {
                 },
             ],
         };
-        let placed = placement_nodes(&members);
+        let voters = BTreeSet::from([
+            raft_node_id("node-1"),
+            raft_node_id("node-2"),
+            raft_node_id("node-3"),
+        ]);
+        let mut id_by_raft = HashMap::new();
+        id_by_raft.insert(raft_node_id("node-1"), "node-1".into());
+        id_by_raft.insert(raft_node_id("node-2"), "node-2".into());
+        id_by_raft.insert(raft_node_id("node-3"), "node-3".into());
+        let placed = placement_nodes(&voters, &id_by_raft);
         assert_eq!(placed, vec!["node-1", "node-2", "node-3"]);
         assert_eq!(preferred_leader_node(1, &placed).as_deref(), Some("node-2"));
         assert!(!node_is_alive(&members, "node-2"));
+    }
+
+    #[test]
+    fn down_member_does_not_reshuffle_voter_placement() {
+        let voters = BTreeSet::from([
+            raft_node_id("node-1"),
+            raft_node_id("node-2"),
+            raft_node_id("node-3"),
+        ]);
+        let mut id_by_raft = HashMap::new();
+        id_by_raft.insert(raft_node_id("node-1"), "node-1".into());
+        id_by_raft.insert(raft_node_id("node-2"), "node-2".into());
+        id_by_raft.insert(raft_node_id("node-3"), "node-3".into());
+        let placed = placement_nodes(&voters, &id_by_raft);
+        assert_eq!(preferred_leader_node(1, &placed).as_deref(), Some("node-2"));
+        let without_down: Vec<String> = placed
+            .iter()
+            .filter(|n| n.as_str() != "node-2")
+            .cloned()
+            .collect();
+        assert_ne!(
+            preferred_leader_node(1, &without_down).as_deref(),
+            Some("node-2")
+        );
     }
 
     #[test]

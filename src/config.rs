@@ -80,7 +80,8 @@ impl Config {
             ClusterMode::Standalone => "standalone",
             ClusterMode::Cluster => "cluster",
         };
-        let body = format!("mode={mode}\nshards={}\n", self.queue_shard_count());
+        let shards = self.queue_shard_count();
+        let body = format!("mode={mode}\nshards={shards}\n");
         if path.exists() {
             let existing =
                 std::fs::read_to_string(&path).map_err(|e| format!("queue-layout: {e}"))?;
@@ -94,7 +95,15 @@ impl Config {
             }
             return Ok(());
         }
-        std::fs::write(&path, body).map_err(|e| format!("queue-layout: {e}"))
+        if data_dir_has_raft_groups(&self.data_dir) {
+            return Err(format!(
+                "queue-layout missing in {} but raft groups already exist",
+                self.data_dir.display()
+            ));
+        }
+        let tmp = self.data_dir.join("queue-layout.tmp");
+        std::fs::write(&tmp, &body).map_err(|e| format!("queue-layout: {e}"))?;
+        std::fs::rename(&tmp, &path).map_err(|e| format!("queue-layout: {e}"))
     }
 }
 
@@ -237,6 +246,10 @@ fn env_bool(name: &str, default: bool) -> bool {
         .unwrap_or(default)
 }
 
+fn data_dir_has_raft_groups(dir: &std::path::Path) -> bool {
+    dir.join("group-0").exists() || dir.join("group-1").exists()
+}
+
 fn port(name: &str, default: u16) -> u16 {
     std::env::var(name)
         .ok()
@@ -279,5 +292,14 @@ mod tests {
         assert!(other_k.pin_queue_layout().is_err());
         let standalone = cfg(dir.path().to_path_buf(), ClusterMode::Standalone, 8);
         assert!(standalone.pin_queue_layout().is_err());
+    }
+
+    #[test]
+    fn pin_queue_layout_refuses_existing_groups_without_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("group-1")).unwrap();
+        let cluster = cfg(dir.path().to_path_buf(), ClusterMode::Cluster, 4);
+        assert!(cluster.pin_queue_layout().is_err());
+        assert!(!dir.path().join("queue-layout").exists());
     }
 }

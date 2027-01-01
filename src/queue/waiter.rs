@@ -121,6 +121,17 @@ mod tests {
     }
 
     #[test]
+    fn wake_after_enter_is_consumed_on_next_claim() {
+        let mut reg = WaiterRegistry::new();
+        let k = key();
+        let _n = reg.enter(&k);
+        assert!(!reg.consume_pending(&k));
+        reg.wake_remote(&k);
+        assert!(reg.consume_pending(&k));
+        reg.leave(&k);
+    }
+
+    #[test]
     fn leave_drops_idle_waiter_entry() {
         let mut reg = WaiterRegistry::new();
         let k = key();

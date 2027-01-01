@@ -566,7 +566,7 @@ async fn delete_queue(
             Json(json!({"error": "queue has active jobs; use force=true to delete"})),
         )
             .into_response(),
-        Err(QueueError::Unavailable) => unavailable(),
+        Err(QueueError::Unavailable) => queue_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -597,7 +597,7 @@ async fn list_queues(State(app): State<AppState>, Path(id): Path<String>) -> Res
                 .collect();
             Json(json!({"queues": queues})).into_response()
         }
-        Err(QueueError::Unavailable) => unavailable(),
+        Err(QueueError::Unavailable) => queue_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -625,7 +625,7 @@ async fn get_queue(
         }))
         .into_response(),
         Err(QueueError::QueueNotFound) => not_found("queue not found"),
-        Err(QueueError::Unavailable) => unavailable(),
+        Err(QueueError::Unavailable) => queue_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -663,7 +663,7 @@ async fn list_control_jobs(
             "jobs": jobs.iter().map(control_job_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(QueueError::Unavailable) => unavailable(),
+        Err(QueueError::Unavailable) => queue_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -679,7 +679,7 @@ async fn get_control_job(
     match app.queues.get_job(tenant.id, &queue_name, job_id).await {
         Ok(job) => Json(control_job_json(&job)).into_response(),
         Err(QueueError::JobNotFound) => not_found("Job not found"),
-        Err(QueueError::Unavailable) => unavailable(),
+        Err(QueueError::Unavailable) => queue_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -696,7 +696,7 @@ async fn cancel_control_job(
         Ok(job) => Json(control_job_json(&job)).into_response(),
         Err(QueueError::JobNotFound) => not_found("Job not found"),
         Err(QueueError::InvalidTransition) => bad_request("invalid transition"),
-        Err(QueueError::Unavailable) => unavailable(),
+        Err(QueueError::Unavailable) => queue_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -713,7 +713,7 @@ async fn retry_control_job(
         Ok(job) => Json(control_job_json(&job)).into_response(),
         Err(QueueError::JobNotFound) => not_found("Job not found"),
         Err(QueueError::InvalidTransition) => bad_request("invalid transition"),
-        Err(QueueError::Unavailable) => unavailable(),
+        Err(QueueError::Unavailable) => queue_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -741,7 +741,7 @@ async fn list_workers(State(app): State<AppState>, Path(id): Path<String>) -> Re
                 .collect();
             Json(json!({"workers": out})).into_response()
         }
-        Err(QueueError::Unavailable) => unavailable(),
+        Err(QueueError::Unavailable) => queue_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -836,7 +836,7 @@ async fn get_job_counts(
             "dlq": counts.dlq,
         }))
         .into_response(),
-        Err(QueueError::Unavailable) => unavailable(),
+        Err(QueueError::Unavailable) => queue_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -1142,6 +1142,14 @@ fn unavailable() -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
         Json(json!({"code": "UNAVAILABLE", "message": "metadata unavailable"})),
+    )
+        .into_response()
+}
+
+fn queue_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({"code": "UNAVAILABLE", "message": "queue shard has no leader"})),
     )
         .into_response()
 }

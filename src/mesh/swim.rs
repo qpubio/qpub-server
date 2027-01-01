@@ -451,7 +451,7 @@ async fn run_mesh(
                                 .collect()
                         };
                         for (id, tx) in links {
-                            if tx.send(wire.clone()).await.is_ok() {
+                            if tx.try_send(wire.clone()).is_ok() {
                                 metrics_out.record_sent(&id, FrameType::OpQueueWake);
                             }
                         }

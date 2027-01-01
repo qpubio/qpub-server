@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::{oneshot, Mutex};
@@ -44,6 +44,17 @@ struct ShardHandle {
     was_leader: AtomicBool,
 }
 
+struct WaiterGuard {
+    waiters: Arc<StdMutex<WaiterRegistry>>,
+    key: WaitKey,
+}
+
+impl Drop for WaiterGuard {
+    fn drop(&mut self) {
+        self.waiters.lock().expect("waiters").leave(&self.key);
+    }
+}
+
 pub struct ShardInit {
     pub store: QueueStore,
     pub cluster: Option<QueueShardClusterState>,
@@ -62,7 +73,7 @@ pub struct QueueService {
     shards: Vec<ShardHandle>,
     shard_count: usize,
     ulid: Mutex<UlidGenerator>,
-    waiters: Arc<Mutex<WaiterRegistry>>,
+    waiters: Arc<StdMutex<WaiterRegistry>>,
     leases: Arc<Mutex<HashMap<LeaseKey, u64>>>,
     wheel: Arc<Mutex<TimingWheel>>,
     timers: Arc<Mutex<HashMap<u64, TimerEntry>>>,
@@ -98,7 +109,7 @@ impl QueueService {
             shards: handles,
             shard_count,
             ulid: Mutex::new(UlidGenerator::new()),
-            waiters: Arc::new(Mutex::new(WaiterRegistry::new())),
+            waiters: Arc::new(StdMutex::new(WaiterRegistry::new())),
             leases: Arc::new(Mutex::new(HashMap::new())),
             wheel: Arc::new(Mutex::new(TimingWheel::new(now))),
             timers: Arc::new(Mutex::new(HashMap::new())),
@@ -241,18 +252,15 @@ impl QueueService {
 
     async fn after_apply(&self, shard: usize, fx: &ApplySideEffect) {
         for key in &fx.wake {
-            self.waiters.lock().await.wake(&WaitKey {
+            self.waiters.lock().expect("waiters").wake(&WaitKey {
                 tenant: key.tenant,
                 queue: key.name.clone(),
             });
             if let Some(lanes) = &self.lanes {
-                let _ = lanes
-                    .to_mesh
-                    .send(QueueToMesh::Wake {
-                        tenant: key.tenant,
-                        queue: key.name.clone(),
-                    })
-                    .await;
+                let _ = lanes.to_mesh.try_send(QueueToMesh::Wake {
+                    tenant: key.tenant,
+                    queue: key.name.clone(),
+                });
             }
         }
         for (job, token, deadline) in &fx.lease_deadlines {
@@ -446,7 +454,7 @@ impl QueueService {
     pub async fn handle_wake(&self, tenant: TenantId, queue: String) {
         self.waiters
             .lock()
-            .await
+            .expect("waiters")
             .wake_remote(&WaitKey { tenant, queue });
     }
 
@@ -528,16 +536,17 @@ impl QueueService {
             tenant,
             queue: queue.to_string(),
         };
-        if !wait.is_zero() {
-            self.waiters.lock().await.enter(&key);
-        }
-        let result = self
-            .pull_until(shard, tenant, queue, worker_id, batch, wait, deadline, &key)
-            .await;
-        if !wait.is_zero() {
-            self.waiters.lock().await.leave(&key);
-        }
-        result
+        let _guard = if wait.is_zero() {
+            None
+        } else {
+            self.waiters.lock().expect("waiters").enter(&key);
+            Some(WaiterGuard {
+                waiters: Arc::clone(&self.waiters),
+                key: key.clone(),
+            })
+        };
+        self.pull_until(shard, tenant, queue, worker_id, batch, wait, deadline, &key)
+            .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -586,13 +595,13 @@ impl QueueService {
                 return Ok(Vec::new());
             }
             {
-                let mut waiters = self.waiters.lock().await;
+                let mut waiters = self.waiters.lock().expect("waiters");
                 if waiters.consume_pending(key) {
                     continue;
                 }
             }
             let notify = {
-                let waiters = self.waiters.lock().await;
+                let waiters = self.waiters.lock().expect("waiters");
                 waiters.notify_clone(key)
             };
             let sleep = tokio::time::sleep_until(deadline);
@@ -943,7 +952,7 @@ impl QueueService {
                 .await
             {
                 Ok((ApplyOutcome::Queues(q), _)) => out.extend(q),
-                Ok(_) => {}
+                Ok(_) => return Err(ApplyError::InvalidTransition),
                 Err(err) => return Err(err),
             }
         }

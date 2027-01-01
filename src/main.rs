@@ -46,6 +46,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let cluster_start = if cfg.cluster_mode == ClusterMode::Cluster {
         let mesh_cfg = cfg.mesh.as_ref().expect("cluster mesh");
+        if mesh_cfg.bootstrap && !mesh_cfg.seeds.is_empty() {
+            return Err("CLUSTER_BOOTSTRAP requires empty SEEDS".into());
+        }
         let applied_index = Arc::new(AtomicU64::new(0));
         let current_leader = Arc::new(AtomicU64::new(0));
         let cluster = MetaClusterState::new(

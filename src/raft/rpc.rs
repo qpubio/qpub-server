@@ -22,7 +22,6 @@ pub enum RaftRpcBody {
 pub enum RaftMeshCall {
     AppendEntries(AppendEntriesRequest<MetaRaftConfig>),
     AppendEntriesReply(StreamAppendResult<MetaRaftConfig>),
-    AppendEntriesFatal(String),
     Vote(VoteRequest<MetaRaftConfig>),
     VoteReply(Result<VoteResponse<MetaRaftConfig>, StreamVoteError>),
     InstallSnapshot {
@@ -35,13 +34,13 @@ pub enum RaftMeshCall {
         cmd: MetaCommand,
     },
     ForwardMetaReply(Result<ApplyOutcome, ApplyError>),
+    AppendEntriesFatal(String),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum QueueRaftCall {
     AppendEntries(AppendEntriesRequest<QueueRaftConfig>),
     AppendEntriesReply(StreamAppendResult<QueueRaftConfig>),
-    AppendEntriesFatal(String),
     Vote(VoteRequest<QueueRaftConfig>),
     VoteReply(Result<VoteResponse<QueueRaftConfig>, StreamVoteError>),
     InstallSnapshot {
@@ -52,6 +51,7 @@ pub enum QueueRaftCall {
     InstallSnapshotReply(Result<(), StreamSnapshotError>),
     TransferLeader(TransferLeaderRequest<QueueRaftConfig>),
     TransferLeaderReply(TransferLeaderResponse<QueueRaftConfig>),
+    AppendEntriesFatal(String),
 }
 
 /// Serializable vote failure (mirrors common `RaftError` cases on wire).
