@@ -45,6 +45,17 @@ impl WaiterRegistry {
         }
     }
 
+    /// Wake for an `OP_QUEUE_WAKE` broadcast from another node. Only bumps the
+    /// pending counter when a waiter for `key` has registered here, so the
+    /// cluster-wide wake fan-out cannot grow `pending` without bound on nodes
+    /// that never poll that queue.
+    pub fn wake_remote(&mut self, key: &WaitKey) {
+        if let Some(n) = self.inner.get(key) {
+            *self.pending.entry(key.clone()).or_default() += 1;
+            n.notify_waiters();
+        }
+    }
+
     pub fn consume_pending(&mut self, key: &WaitKey) -> bool {
         match self.pending.get_mut(key) {
             Some(count) if *count > 0 => {

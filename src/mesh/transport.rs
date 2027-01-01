@@ -20,6 +20,8 @@ pub enum FrameType {
     OpUnsub = 5,
     OpMsg = 6,
     OpRaftRpc = 7,
+    OpQueueRpc = 8,
+    OpQueueWake = 9,
 }
 
 impl FrameType {
@@ -32,6 +34,8 @@ impl FrameType {
             5 => Some(Self::OpUnsub),
             6 => Some(Self::OpMsg),
             7 => Some(Self::OpRaftRpc),
+            8 => Some(Self::OpQueueRpc),
+            9 => Some(Self::OpQueueWake),
             _ => None,
         }
     }
@@ -89,6 +93,20 @@ impl MeshFrame {
     pub fn op_raft_rpc(payload: Vec<u8>) -> Self {
         Self {
             frame_type: FrameType::OpRaftRpc,
+            payload,
+        }
+    }
+
+    pub fn op_queue_rpc(payload: Vec<u8>) -> Self {
+        Self {
+            frame_type: FrameType::OpQueueRpc,
+            payload,
+        }
+    }
+
+    pub fn op_queue_wake(payload: Vec<u8>) -> Self {
+        Self {
+            frame_type: FrameType::OpQueueWake,
             payload,
         }
     }

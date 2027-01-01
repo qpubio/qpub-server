@@ -59,16 +59,22 @@ impl RaftSnapshotBuilder<super::QueueRaftConfig> for QueueStateMachine {
     async fn build_snapshot(
         &mut self,
     ) -> Result<SnapshotOf<super::QueueRaftConfig, Self::SnapshotData>, io::Error> {
-        let inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().await;
         let body = SnapshotBody {
             state: inner.state.clone(),
         };
+        // MessagePack: queue state has struct map keys (`QueueKey`) that JSON
+        // cannot encode, and `serde_json::Value` payloads that bincode cannot.
         let data =
-            bincode::serialize(&body).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            rmp_serde::to_vec(&body).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let snap_meta = SnapshotMetaOf::<super::QueueRaftConfig> {
             last_log_id: inner.last_applied_log,
             last_membership: inner.last_membership.clone(),
         };
+        inner.snapshot = Some(StoredSnapshot {
+            meta: snap_meta.clone(),
+            data: data.clone(),
+        });
         Ok(SnapshotOf::<super::QueueRaftConfig, _> {
             meta: snap_meta,
             snapshot: Cursor::new(data),
@@ -139,7 +145,7 @@ impl RaftStateMachine<super::QueueRaftConfig> for QueueStateMachine {
         meta: &SnapshotMetaOf<super::QueueRaftConfig>,
         snapshot: Self::SnapshotData,
     ) -> Result<(), io::Error> {
-        let body: SnapshotBody = bincode::deserialize(snapshot.get_ref())
+        let body: SnapshotBody = rmp_serde::from_slice(snapshot.get_ref())
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let mut inner = self.inner.lock().await;
         inner.last_applied_log = meta.last_log_id;

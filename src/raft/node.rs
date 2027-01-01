@@ -32,8 +32,9 @@ use crate::config::FsyncMode;
 use crate::mesh::raft_bridge::RpcToRaft;
 
 use super::cluster::{
-    drain_mesh_inbound, sync_membership_loop, watch_leader_loop, MeshRaftNetworkFactory,
-    MetaClusterState,
+    drain_mesh_inbound, drain_queue_mesh_inbound, queue_sync_membership_loop,
+    queue_watch_leader_loop, sync_membership_loop, watch_leader_loop, MeshRaftNetworkFactory,
+    MetaClusterState, QueueMeshRaftNetworkFactory, QueueShardClusterState,
 };
 use super::log_store::LogStore;
 use super::meta_machine::MetaStateMachine;
@@ -427,6 +428,131 @@ async fn run_queue_raft(
     Ok(())
 }
 
+pub struct QueueShardStart {
+    pub cluster: QueueShardClusterState,
+    pub mesh_inbound_rx: mpsc::Receiver<RpcToRaft>,
+    pub bootstrap_voter: bool,
+}
+
+pub async fn start_queue_shard(
+    data_dir: impl AsRef<Path>,
+    fsync: FsyncMode,
+    start: QueueShardStart,
+) -> Result<QueueStore, Box<dyn std::error::Error>> {
+    let group_id = start.cluster.group_id;
+    let path = data_dir.as_ref().join(format!("group-{group_id}"));
+    std::fs::create_dir_all(&path)?;
+
+    let syncs = Arc::new(AtomicU64::new(0));
+    let proposals = Arc::new(AtomicU64::new(0));
+    let (ready_tx, ready_rx) = oneshot::channel();
+    std::thread::Builder::new()
+        .name(format!("raft-g{group_id}"))
+        .spawn(move || {
+            if let Err(err) = run_queue_shard_thread(path, fsync, proposals, syncs, start, ready_tx)
+            {
+                eprintln!("raft group-{group_id} thread exited: {err}");
+            }
+        })?;
+
+    ready_rx
+        .await
+        .map_err(|_| format!("raft group-{group_id} thread stopped during startup").into())
+}
+
+fn run_queue_shard_thread(
+    path: PathBuf,
+    fsync: FsyncMode,
+    proposals: Arc<AtomicU64>,
+    syncs: Arc<AtomicU64>,
+    start: QueueShardStart,
+    ready: oneshot::Sender<QueueStore>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(
+        async move { run_queue_shard_raft(path, fsync, proposals, syncs, start, ready).await },
+    )
+}
+
+async fn run_queue_shard_raft(
+    path: PathBuf,
+    fsync: FsyncMode,
+    proposals: Arc<AtomicU64>,
+    syncs: Arc<AtomicU64>,
+    start: QueueShardStart,
+    ready: oneshot::Sender<QueueStore>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let QueueShardStart {
+        cluster,
+        mesh_inbound_rx,
+        bootstrap_voter,
+    } = start;
+    let log_store = LogStore::<QueueRaftConfig>::open(&path, fsync, Arc::clone(&syncs))?;
+    let state_machine = QueueStateMachine::new();
+
+    let cfg = Arc::new(
+        Config {
+            heartbeat_interval: 500,
+            election_timeout_min: 1500,
+            election_timeout_max: 3000,
+            enable_pre_vote: Some(true),
+            ..Config::default()
+        }
+        .validate()?,
+    );
+    let raft_id = cluster.raft_id;
+    let group_id = cluster.group_id;
+
+    let mut log_probe = log_store.clone();
+    let stored = openraft::storage::RaftLogStorage::get_log_state(&mut log_probe)
+        .await
+        .map_err(|e| format!("group-{group_id} log state: {e}"))?;
+    let has_stored_state = stored.last_log_id.is_some();
+
+    let raft = Raft::new(
+        raft_id,
+        cfg,
+        QueueMeshRaftNetworkFactory::new(cluster.clone()),
+        log_store,
+        state_machine,
+    )
+    .await?;
+
+    if bootstrap_voter && !has_stored_state {
+        let mut nodes: BTreeMap<u64, NodeInfo> = BTreeMap::new();
+        nodes.insert(raft_id, NodeInfo::default());
+        let voters = std::collections::BTreeSet::from([raft_id]);
+        match raft.initialize(Membership::new(vec![voters], nodes)?).await {
+            Ok(()) => {}
+            Err(RaftError::APIError(InitializeError::NotAllowed(_))) => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+
+    let (raft_tx, mut raft_rx) = mpsc::channel(RAFT_OP_QUEUE);
+    let store = QueueStore::from_parts(raft_tx, proposals, syncs);
+    ready
+        .send(store)
+        .map_err(|_| "queue shard ready channel closed")?;
+
+    tokio::spawn(queue_watch_leader_loop(raft.clone(), cluster.clone()));
+    tokio::spawn(queue_sync_membership_loop(raft.clone(), cluster.clone()));
+    tokio::spawn(drain_queue_mesh_inbound(
+        raft.clone(),
+        group_id,
+        mesh_inbound_rx,
+    ));
+
+    while let Some(write) = raft_rx.recv().await {
+        let QueueWrite { cmd, reply } = write;
+        let result = queue_client_write(&raft, cmd).await;
+        let _ = reply.send(result);
+    }
+    Ok(())
+}
+
 async fn queue_client_write(
     raft: &QueueRaft,
     cmd: QueueCommand,
@@ -434,7 +560,7 @@ async fn queue_client_write(
     let response = raft
         .client_write(cmd)
         .await
-        .map_err(|_| QueueApplyError::InvalidTransition)?
+        .map_err(|_| QueueApplyError::Unavailable)?
         .data
         .clone();
     match response {

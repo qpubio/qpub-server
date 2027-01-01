@@ -60,6 +60,8 @@ fn frame_type_name(ty: u8) -> &'static str {
         5 => "op_unsub",
         6 => "op_msg",
         7 => "op_raft_rpc",
+        8 => "op_queue_rpc",
+        9 => "op_queue_wake",
         _ => "unknown",
     }
 }

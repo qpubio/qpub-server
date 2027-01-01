@@ -419,6 +419,7 @@ async fn upsert_queue(
         .await
     {
         Ok(cfg) => Json(queue_json(&queue_name, &cfg)).into_response(),
+        Err(ApplyError::Unavailable) => service_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -431,6 +432,7 @@ async fn get_queue(
     match app.queues.ensure_queue(authed.tenant, &queue_name).await {
         Ok(cfg) => Json(queue_json(&queue_name, &cfg)).into_response(),
         Err(ApplyError::QueueNotFound) => not_found("Queue not found"),
+        Err(ApplyError::Unavailable) => service_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -464,6 +466,7 @@ async fn enqueue_job(
             Json(json!({"job_id": job.id.as_str(), "status": status_str(job.status)})),
         )
             .into_response(),
+        Err(ApplyError::Unavailable) => service_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -509,6 +512,7 @@ async fn pull_jobs(
             "jobs": jobs.iter().map(job_dto).collect::<Vec<_>>(),
         }))
         .into_response(),
+        Err(ApplyError::Unavailable) => service_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -518,6 +522,8 @@ struct AckBody {
     worker_id: String,
     #[serde(default)]
     result: Option<Value>,
+    #[serde(default)]
+    lease_token: Option<u64>,
 }
 
 async fn ack_job(
@@ -542,6 +548,7 @@ async fn ack_job(
             job_id,
             &body.worker_id,
             body.result,
+            body.lease_token,
         )
         .await
     {
@@ -550,6 +557,7 @@ async fn ack_job(
         Err(ApplyError::WorkerMismatch) => forbidden_job("worker mismatch"),
         Err(ApplyError::InvalidTransition) => conflict("invalid job transition"),
         Err(ApplyError::LeaseMismatch) => conflict("invalid job transition"),
+        Err(ApplyError::Unavailable) => service_unavailable(),
         Err(_) => bad_request("invalid ack"),
     }
 }
@@ -561,6 +569,8 @@ struct NackBody {
     reason: String,
     #[serde(default)]
     retry_delay: String,
+    #[serde(default)]
+    lease_token: Option<u64>,
 }
 
 async fn nack_job(
@@ -587,6 +597,7 @@ async fn nack_job(
             &body.worker_id,
             &body.reason,
             retry_delay_ms,
+            body.lease_token,
         )
         .await
     {
@@ -595,6 +606,7 @@ async fn nack_job(
         Err(ApplyError::InvalidTransition) => conflict("invalid job transition"),
         Err(ApplyError::WorkerMismatch) => forbidden_job("worker mismatch"),
         Err(ApplyError::LeaseMismatch) => conflict("invalid job transition"),
+        Err(ApplyError::Unavailable) => service_unavailable(),
         Err(_) => bad_request("invalid nack"),
     }
 }
@@ -796,6 +808,7 @@ fn job_dto(job: &Job) -> Value {
         "completed_at": job.completed_at,
         "terminal_at": job.terminal_at,
         "worker_id": job.worker_id,
+        "lease_token": job.lease_token,
         "error_message": job.error_message,
         "created_at": job.created_at,
         "updated_at": job.updated_at,
@@ -884,6 +897,14 @@ fn internal() -> Response {
     (
         StatusCode::INTERNAL_SERVER_ERROR,
         Json(json!({"error": "internal error"})),
+    )
+        .into_response()
+}
+
+fn service_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({"error": "queue shard has no leader"})),
     )
         .into_response()
 }

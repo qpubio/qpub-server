@@ -55,6 +55,17 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub fsync: FsyncMode,
     pub token: TokenConfig,
+    pub queue_shards: usize,
+    pub raft_replicas: usize,
+}
+
+impl Config {
+    pub fn queue_shard_count(&self) -> usize {
+        match self.cluster_mode {
+            ClusterMode::Standalone => 1,
+            ClusterMode::Cluster => self.queue_shards.max(1),
+        }
+    }
 }
 
 impl Config {
@@ -126,6 +137,16 @@ impl Config {
                 api_key_duration_secs: env_u64("TOKEN_API_KEY_DURATION_SECS", 3600),
                 api_key_max_duration_secs: env_u64("TOKEN_API_KEY_MAX_DURATION_SECS", 86400),
             },
+            queue_shards: std::env::var("QUEUE_SHARDS")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .filter(|n| *n > 0)
+                .unwrap_or(8),
+            raft_replicas: std::env::var("RAFT_REPLICAS")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .filter(|n| *n > 0)
+                .unwrap_or(3),
         }
     }
 }

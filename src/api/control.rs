@@ -882,6 +882,20 @@ async fn get_server(State(app): State<AppState>) -> Response {
     if let Some(rid) = app.meta.group0_raft_id() {
         doc["group0_raft_id"] = json!(rid);
     }
+    let shard_leaders = app.queues.queue_shard_leaders();
+    if !shard_leaders.is_empty() {
+        doc["queue_shards"] = json!(shard_leaders
+            .iter()
+            .map(|s| json!({
+                "shard": s.shard,
+                "group_id": s.group_id,
+                "raft_id": s.raft_id,
+                "leader_raft_id": s.leader_raft_id,
+                "is_leader": s.is_leader,
+                "voters": s.voters,
+            }))
+            .collect::<Vec<_>>());
+    }
     Json(doc).into_response()
 }
 
