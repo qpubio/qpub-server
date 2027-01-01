@@ -1,0 +1,27 @@
+commit 55066ab3873d3e8b366c4853a77dbcaeb5e41cac
+server source changes vs commit, outside bench/ (empty means none):
+ M Cargo.lock
+ M Cargo.toml
+ M src/api/control.rs
+ M src/api/rest.rs
+ M src/config.rs
+ M src/main.rs
+ M src/mesh/metrics.rs
+ M src/mesh/raft_bridge.rs
+ M src/mesh/swim.rs
+ M src/mesh/transport.rs
+ M src/queue/maintenance.rs
+ M src/queue/mod.rs
+ M src/queue/service.rs
+ M src/queue/waiter.rs
+ M src/raft/cluster.rs
+ M src/raft/node.rs
+ M src/raft/queue_machine.rs
+ M src/raft/queue_sm.rs
+ M src/raft/rpc.rs
+ M tests/cluster.rs
+?? src/queue/cluster.rs
+go go1.26.4 darwin/arm64
+rust rustc 1.100.1 (20ddd0171 2026-11-25)
+host Apple M2 Pro, 10 cores, 16 GiB, macOS 14.6.1
+deps postgres (PostgreSQL) 14.18 (Homebrew), Redis server v=7.2.1, nats-server not installed yet

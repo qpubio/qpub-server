@@ -32,6 +32,31 @@ type tenant struct {
 	Key string `json:"-"`
 }
 
+type flexTenantID string
+
+func (id *flexTenantID) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 {
+		return fmt.Errorf("empty tenant id")
+	}
+	if b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		*id = flexTenantID(s)
+		return nil
+	}
+	var n json.Number
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	if err := dec.Decode(&n); err != nil {
+		return err
+	}
+	*id = flexTenantID(n.String())
+	return nil
+}
+
 func (t tenant) basicAuth() string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(t.Key))
 }
@@ -80,13 +105,16 @@ func doJSON(c *http.Client, method, url string, hdr map[string]string, in, out a
 func provision(ep endpoints, tenantID int) (tenant, error) {
 	hdr := map[string]string{"Authorization": "Bearer " + ep.ControlToken}
 	var tn struct {
-		ID string `json:"id"`
+		ID flexTenantID `json:"id"`
 	}
 	if _, err := doJSON(httpClient, "POST", ep.Control+"/control/v1/tenants", hdr, map[string]any{"id": tenantID}, &tn); err != nil {
 		return tenant{}, err
 	}
+	if tn.ID == "" {
+		return tenant{}, fmt.Errorf("tenant response missing id")
+	}
 	limits := map[string]any{"inbound_per_second": -1, "outbound_per_second": -1}
-	if _, err := doJSON(httpClient, "PUT", ep.Control+"/control/v1/tenants/"+tn.ID+"/limits", hdr, limits, nil); err != nil {
+	if _, err := doJSON(httpClient, "PUT", ep.Control+"/control/v1/tenants/"+string(tn.ID)+"/limits", hdr, limits, nil); err != nil {
 		return tenant{}, err
 	}
 	var key struct {
@@ -94,13 +122,13 @@ func provision(ep endpoints, tenantID int) (tenant, error) {
 		SecretKey string `json:"secret_key"`
 	}
 	keyReq := map[string]any{"name": "bench", "permission": map[string][]string{"*": {"*"}}}
-	if _, err := doJSON(httpClient, "POST", ep.Control+"/control/v1/tenants/"+tn.ID+"/keys", hdr, keyReq, &key); err != nil {
+	if _, err := doJSON(httpClient, "POST", ep.Control+"/control/v1/tenants/"+string(tn.ID)+"/keys", hdr, keyReq, &key); err != nil {
 		return tenant{}, err
 	}
 	if key.ID == "" || key.SecretKey == "" {
 		return tenant{}, fmt.Errorf("key response missing id or secret_key")
 	}
-	return tenant{ID: tn.ID, Key: key.ID + ":" + key.SecretKey}, nil
+	return tenant{ID: string(tn.ID), Key: key.ID + ":" + key.SecretKey}, nil
 }
 
 func serverStats(ep endpoints, t tenant) json.RawMessage {

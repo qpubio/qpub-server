@@ -45,9 +45,19 @@ fi
 
 "$here/server.sh" stop
 trap - EXIT
+log="$run/srv/stdout.txt"
+if [ ! -f "$log" ]; then
+  log="$out/server-stdout.txt"
+  : >"$log"
+  for f in "$run/srv"/stdout-*.txt; do
+    [ -f "$f" ] || continue
+    echo "===== $(basename "$f") =====" >>"$log"
+    cat "$f" >>"$log"
+  done
+fi
 {
-  echo "server stdout lines $(wc -l <"$run/srv/stdout.txt")"
-  echo "server error lines $(grep -ci '"level":"error"' "$run/srv/stdout.txt" || true)"
+  echo "server stdout lines $(wc -l <"$log")"
+  echo "server error lines $(grep -ci '"level":"error"' "$log" || true)"
   echo "first error lines:"
-  grep -i '"level":"error"' "$run/srv/stdout.txt" | head -5 || true
+  grep -i '"level":"error"' "$log" | head -5 || true
 } >"$out/server-log-summary.txt"

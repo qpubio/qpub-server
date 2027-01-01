@@ -1,0 +1,15 @@
+===== stdout-1.txt =====
+mesh tcp_bind=127.0.0.1:8151 node_id=node-1
+mesh swim bind=127.0.0.1:8152 node_id=node-1
+qpub-server listening control=127.0.0.1:8091 rest=127.0.0.1:8111 websocket=127.0.0.1:8131 control_auth=true hash_length=11
+===== stdout-2.txt =====
+qpub-server listening control=127.0.0.1:8191 rest=127.0.0.1:8211 websocket=127.0.0.1:8231 control_auth=true hash_length=11
+mesh swim bind=127.0.0.1:8252 node_id=node-2
+mesh tcp_bind=127.0.0.1:8251 node_id=node-2
+mesh inbound: peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof
+===== stdout-3.txt =====
+mesh tcp_bind=127.0.0.1:8351 node_id=node-3
+mesh swim bind=127.0.0.1:8352 node_id=node-3
+qpub-server listening control=127.0.0.1:8291 rest=127.0.0.1:8311 websocket=127.0.0.1:8331 control_auth=true hash_length=11
+mesh inbound: peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof
+mesh inbound: peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof

@@ -1,0 +1,1 @@
+ws-n100-window16: 31351 pubs in 30.0s (1044/s), 104399 deliveries/s, p50 12.88ms p99 45.43ms, lost 0, errors 0, complete=true
