@@ -26,19 +26,31 @@ use super::bridge::{InboundMeshMsg, MeshCluster, MeshCommand};
 use super::interest::RemoteInterest;
 use super::metrics::MeshMetrics;
 use super::ops::{decode_interest, decode_msg, encode_interest};
-use super::raft_bridge::{RaftRpcPending, RpcToMesh, RpcToRaft};
+use super::raft_bridge::{RaftInboundRouter, RaftRpcPending, RpcToMesh, RpcToRaft};
 use super::tls::MeshTls;
 use super::transport::{FrameDecoder, FrameType, MeshFrame};
 use super::types::{LiveMemberSet, MemberState, MemberView, SeedSpec};
 use super::MeshHandle;
+use crate::queue::cluster::{
+    decode_wake, encode_wake, QueueRpcEnvelope, QueueRpcInbound, QueueRpcPending, QueueToMesh,
+    QueueWakeInbound,
+};
 use crate::raft::rpc::OpRaftRpcEnvelope;
 
 const INTEREST_DEBOUNCE: Duration = Duration::from_millis(250);
 
 pub struct MeshRaftAttach {
     pub from_raft: mpsc::Receiver<RpcToMesh>,
-    pub to_raft_tx: mpsc::Sender<RpcToRaft>,
+    pub inbound: Arc<RaftInboundRouter>,
     pub pending: Arc<RaftRpcPending>,
+    pub queue: Option<MeshQueueAttach>,
+}
+
+pub struct MeshQueueAttach {
+    pub from_service: mpsc::Receiver<QueueToMesh>,
+    pub pending: Arc<QueueRpcPending>,
+    pub rpc_inbound_tx: mpsc::Sender<QueueRpcInbound>,
+    pub wake_inbound_tx: mpsc::Sender<QueueWakeInbound>,
 }
 
 pub struct MeshSpawn {
@@ -51,8 +63,11 @@ struct MeshCtx {
     remote: Arc<Mutex<RemoteInterest>>,
     metrics: Arc<MeshMetrics>,
     inbound: mpsc::Sender<InboundMeshMsg>,
-    raft_to_raft: Option<mpsc::Sender<RpcToRaft>>,
+    raft_inbound: Option<Arc<RaftInboundRouter>>,
     raft_pending: Option<Arc<RaftRpcPending>>,
+    queue_pending: Option<Arc<QueueRpcPending>>,
+    queue_rpc_inbound: Option<mpsc::Sender<QueueRpcInbound>>,
+    queue_wake_inbound: Option<mpsc::Sender<QueueWakeInbound>>,
 }
 
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -126,6 +141,11 @@ enum SwimInput {
     Event(Timer<SwimIdentity>),
 }
 
+enum SwimPeerEvent {
+    Up(SwimIdentity),
+    Down(String),
+}
+
 pub fn spawn(
     cfg: MeshRuntimeConfig,
     tls: Arc<MeshTls>,
@@ -150,10 +170,51 @@ pub fn spawn(
         remote: Arc::clone(&remote),
         metrics: Arc::clone(&metrics),
         inbound: inbound_tx,
-        raft_to_raft: raft_attach.as_ref().map(|a| a.to_raft_tx.clone()),
+        raft_inbound: raft_attach.as_ref().map(|a| Arc::clone(&a.inbound)),
         raft_pending: raft_attach.as_ref().map(|a| Arc::clone(&a.pending)),
+        queue_pending: raft_attach
+            .as_ref()
+            .and_then(|a| a.queue.as_ref().map(|q| Arc::clone(&q.pending))),
+        queue_rpc_inbound: raft_attach
+            .as_ref()
+            .and_then(|a| a.queue.as_ref().map(|q| q.rpc_inbound_tx.clone())),
+        queue_wake_inbound: raft_attach
+            .as_ref()
+            .and_then(|a| a.queue.as_ref().map(|q| q.wake_inbound_tx.clone())),
     };
-    let raft_from_raft = raft_attach.map(|a| a.from_raft);
+    let (raft_from_raft, queue_from_service) = match raft_attach {
+        Some(a) => {
+            let MeshRaftAttach {
+                from_raft, queue, ..
+            } = a;
+            (Some(from_raft), queue.map(|q| q.from_service))
+        }
+        None => (None, None),
+    };
+
+    let (peer_tx, peer_rx) = mpsc::unbounded_channel::<SwimPeerEvent>();
+    let swim_cfg = cfg.clone();
+    let swim_members = Arc::clone(&members_thread);
+    let swim_remote = Arc::clone(&remote);
+    let swim_seeds = seeds.clone();
+    std::thread::Builder::new()
+        .name(format!("swim-{}", cfg.node_id))
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("swim runtime");
+            if let Err(err) = rt.block_on(run_swim(
+                swim_cfg,
+                swim_members,
+                swim_seeds,
+                swim_remote,
+                peer_tx,
+            )) {
+                eprintln!("swim thread: {err}");
+            }
+        })
+        .expect("spawn swim thread");
 
     std::thread::Builder::new()
         .name(format!("mesh-{}", cfg.node_id))
@@ -165,11 +226,11 @@ pub fn spawn(
             if let Err(err) = rt.block_on(run_mesh(
                 cfg,
                 tls,
-                members_thread,
-                seeds,
                 ctx,
                 cmd_rx,
                 raft_from_raft,
+                queue_from_service,
+                peer_rx,
             )) {
                 eprintln!("mesh thread: {err}");
             }
@@ -185,34 +246,28 @@ pub fn spawn(
     }
 }
 
-async fn run_mesh(
+async fn run_swim(
     cfg: MeshRuntimeConfig,
-    tls: Arc<MeshTls>,
     members: Arc<ArcSwap<LiveMemberSet>>,
     seeds: Vec<SeedSpec>,
-    ctx: MeshCtx,
-    mut cmd_rx: mpsc::UnboundedReceiver<MeshCommand>,
-    raft_from_raft: Option<mpsc::Receiver<RpcToMesh>>,
+    remote: Arc<Mutex<RemoteInterest>>,
+    peer_tx: mpsc::UnboundedSender<SwimPeerEvent>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let identity = SwimIdentity::new(&cfg);
     let swim_bind = SocketAddr::from((cfg.bind_ip, cfg.port_mesh_udp));
-    let tcp_bind = SocketAddr::from((cfg.bind_ip, cfg.port_mesh_tcp));
 
     let rng: StdRng = rand::make_rng();
     let mut foca_cfg = Config::new_lan(NonZeroU32::new(3).unwrap());
     // Local clusters should mark failed peers down within ~2s (P9 live gate).
-    foca_cfg.probe_period = Duration::from_millis(500);
-    foca_cfg.probe_rtt = Duration::from_millis(150);
-    foca_cfg.suspect_to_down_after = Duration::from_millis(600);
+    foca_cfg.probe_period = Duration::from_millis(300);
+    foca_cfg.probe_rtt = Duration::from_millis(100);
+    foca_cfg.suspect_to_down_after = Duration::from_millis(400);
     let buf_len = foca_cfg.max_packet_size.get();
     let mut recv_buf = vec![0u8; buf_len];
 
     let mut foca = Foca::new(identity.clone(), foca_cfg, rng, PostcardCodec);
     let socket = Arc::new(UdpSocket::bind(swim_bind).await?);
-    eprintln!(
-        "mesh swim bind={swim_bind} tcp_bind={tcp_bind} node_id={}",
-        cfg.node_id
-    );
+    eprintln!("mesh swim bind={swim_bind} node_id={}", cfg.node_id);
 
     let (tx_send, mut rx_send) = mpsc::channel::<(SocketAddr, Bytes)>(256);
     let write_sock = Arc::clone(&socket);
@@ -225,9 +280,82 @@ async fn run_mesh(
     let (tx_foca, mut rx_foca) = mpsc::channel(256);
     let scheduler = launch_scheduler(tx_foca.clone()).await;
 
+    let mut runtime = AccumulatingRuntime::new();
+    let self_id = cfg.node_id.clone();
+    let local_identity = identity.clone();
+    tokio::spawn(async move {
+        publish_members(&self_id, &local_identity, &foca, &members);
+        loop {
+            let Some(input) = rx_foca.recv().await else {
+                break;
+            };
+            let _ = match input {
+                SwimInput::Event(timer) => foca.handle_timer(timer, &mut runtime),
+                SwimInput::Data(data) => foca.handle_data(&data, &mut runtime),
+                SwimInput::Announce(dst) => foca.announce(dst, &mut runtime),
+            };
+
+            while let Some((dst, data)) = runtime.to_send() {
+                let _ = tx_send.send((foca::Identity::addr(&dst), data)).await;
+            }
+            let now = Instant::now();
+            while let Some((delay, event)) = runtime.to_schedule() {
+                let _ = scheduler.send((now + delay, event));
+            }
+
+            let mut membership_changed = false;
+            while let Some(notification) = runtime.to_notify() {
+                match notification {
+                    OwnedNotification::MemberUp(id) => {
+                        membership_changed = true;
+                        if id.node_id != self_id {
+                            let _ = peer_tx.send(SwimPeerEvent::Up(id.clone()));
+                        }
+                    }
+                    OwnedNotification::MemberDown(id) => {
+                        membership_changed = true;
+                        remote.lock().expect("remote").drop_peer(&id.node_id);
+                        let _ = peer_tx.send(SwimPeerEvent::Down(id.node_id.clone()));
+                    }
+                    _ => {}
+                }
+            }
+            if membership_changed {
+                publish_members(&self_id, &local_identity, &foca, &members);
+            }
+        }
+    });
+
+    for seed in seeds {
+        let dst = SwimIdentity::from_seed(&seed);
+        let _ = tx_foca.send(SwimInput::Announce(dst)).await;
+    }
+
+    let mut databuf = BytesMut::new();
+    loop {
+        let (len, _) = socket.recv_from(&mut recv_buf).await?;
+        databuf.put_slice(&recv_buf[..len]);
+        let _ = tx_foca
+            .send(SwimInput::Data(databuf.split().freeze()))
+            .await;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_mesh(
+    cfg: MeshRuntimeConfig,
+    tls: Arc<MeshTls>,
+    ctx: MeshCtx,
+    mut cmd_rx: mpsc::UnboundedReceiver<MeshCommand>,
+    raft_from_raft: Option<mpsc::Receiver<RpcToMesh>>,
+    queue_from_service: Option<mpsc::Receiver<QueueToMesh>>,
+    mut peer_rx: mpsc::UnboundedReceiver<SwimPeerEvent>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let tcp_bind = SocketAddr::from((cfg.bind_ip, cfg.port_mesh_tcp));
+    eprintln!("mesh tcp_bind={tcp_bind} node_id={}", cfg.node_id);
+
     let tcp_peers: Arc<tokio::sync::Mutex<HashMap<String, PeerLink>>> =
         Arc::new(tokio::sync::Mutex::new(HashMap::new()));
-    let tcp_peers_foca = Arc::clone(&tcp_peers);
     let tls_accept = tls.server_acceptor();
     let tls_connect = TlsConnector::from(Arc::clone(&tls.client));
     let inbound_ctx = ctx.clone();
@@ -266,14 +394,68 @@ async fn run_mesh(
                     continue;
                 };
                 let wire = MeshFrame::op_raft_rpc(payload).encode();
-                let guard = peers_out.lock().await;
-                let sent = guard
-                    .get(&peer)
-                    .is_some_and(|link| link.write_tx.try_send(wire).is_ok());
-                if sent {
-                    metrics_out.record_sent(&peer, FrameType::OpRaftRpc);
-                } else {
-                    pending_out.fail(correlation_id);
+                let tx = {
+                    let guard = peers_out.lock().await;
+                    guard.get(&peer).map(|link| link.write_tx.clone())
+                };
+                let pending_out = pending_out.clone();
+                let metrics_out = Arc::clone(&metrics_out);
+                tokio::spawn(async move {
+                    let sent = match tx {
+                        Some(tx) => tx.send(wire).await.is_ok(),
+                        None => false,
+                    };
+                    if sent {
+                        metrics_out.record_sent(&peer, FrameType::OpRaftRpc);
+                    } else {
+                        pending_out.fail(correlation_id);
+                    }
+                });
+            }
+        });
+    }
+
+    if let Some(mut from_service) = queue_from_service {
+        let peers_out = Arc::clone(&tcp_peers);
+        let metrics_out = Arc::clone(&ctx.metrics);
+        let pending_out = ctx.queue_pending.clone().expect("queue pending");
+        tokio::spawn(async move {
+            while let Some(job) = from_service.recv().await {
+                match job {
+                    QueueToMesh::Rpc { peer, envelope } => {
+                        let correlation_id = envelope.correlation_id;
+                        let Ok(payload) = envelope.encode() else {
+                            pending_out.fail(correlation_id);
+                            continue;
+                        };
+                        let wire = MeshFrame::op_queue_rpc(payload).encode();
+                        let guard = peers_out.lock().await;
+                        let sent = guard
+                            .get(&peer)
+                            .is_some_and(|link| link.write_tx.try_send(wire).is_ok());
+                        drop(guard);
+                        if sent {
+                            metrics_out.record_sent(&peer, FrameType::OpQueueRpc);
+                        } else {
+                            pending_out.fail(correlation_id);
+                        }
+                    }
+                    QueueToMesh::Wake { tenant, queue } => {
+                        let payload = encode_wake(tenant, &queue);
+                        let wire = MeshFrame::op_queue_wake(payload).encode();
+                        let links: Vec<(String, mpsc::Sender<Vec<u8>>)> = {
+                            let guard = peers_out.lock().await;
+                            guard
+                                .iter()
+                                .map(|(id, link)| (id.clone(), link.write_tx.clone()))
+                                .collect()
+                        };
+                        for (id, tx) in links {
+                            if tx.try_send(wire.clone()).is_ok() {
+                                metrics_out.record_sent(&id, FrameType::OpQueueWake);
+                            }
+                        }
+                    }
                 }
             }
         });
@@ -283,66 +465,6 @@ async fn run_mesh(
     let debounce_ctx = ctx.clone();
     tokio::spawn(async move {
         run_interest_debounce(&mut cmd_rx, debounce_peers, debounce_ctx).await;
-    });
-
-    let mut runtime = AccumulatingRuntime::new();
-    let self_id = cfg.node_id.clone();
-    let local_identity = identity.clone();
-    let members_foca = Arc::clone(&members);
-    let ctx_foca = ctx.clone();
-    tokio::spawn(async move {
-        publish_members(&self_id, &local_identity, &foca, &members_foca);
-        loop {
-            let Some(input) = rx_foca.recv().await else {
-                break;
-            };
-            let _ = match input {
-                SwimInput::Event(timer) => foca.handle_timer(timer, &mut runtime),
-                SwimInput::Data(data) => foca.handle_data(&data, &mut runtime),
-                SwimInput::Announce(dst) => foca.announce(dst, &mut runtime),
-            };
-
-            while let Some((dst, data)) = runtime.to_send() {
-                let _ = tx_send.send((foca::Identity::addr(&dst), data)).await;
-            }
-            let now = Instant::now();
-            while let Some((delay, event)) = runtime.to_schedule() {
-                let _ = scheduler.send((now + delay, event));
-            }
-
-            let mut membership_changed = false;
-            while let Some(notification) = runtime.to_notify() {
-                match notification {
-                    OwnedNotification::MemberUp(id) => {
-                        membership_changed = true;
-                        if id.node_id != self_id {
-                            let peers = Arc::clone(&tcp_peers_foca);
-                            let connector = tls_connect.clone();
-                            let peer = id.clone();
-                            let mesh = ctx_foca.clone();
-                            let local = self_id.clone();
-                            tokio::spawn(async move {
-                                connect_peer(peer, connector, peers, mesh, local).await;
-                            });
-                        }
-                    }
-                    OwnedNotification::MemberDown(id) => {
-                        membership_changed = true;
-                        let mut peers = tcp_peers_foca.lock().await;
-                        peers.remove(&id.node_id);
-                        ctx_foca
-                            .remote
-                            .lock()
-                            .expect("remote")
-                            .drop_peer(&id.node_id);
-                    }
-                    _ => {}
-                }
-            }
-            if membership_changed {
-                publish_members(&self_id, &local_identity, &foca, &members_foca);
-            }
-        }
     });
 
     // Heartbeat on TCP mesh
@@ -360,19 +482,24 @@ async fn run_mesh(
         }
     });
 
-    for seed in seeds {
-        let dst = SwimIdentity::from_seed(&seed);
-        let _ = tx_foca.send(SwimInput::Announce(dst)).await;
+    let self_id = cfg.node_id.clone();
+    while let Some(event) = peer_rx.recv().await {
+        match event {
+            SwimPeerEvent::Up(id) => {
+                let peers = Arc::clone(&tcp_peers);
+                let connector = tls_connect.clone();
+                let mesh = ctx.clone();
+                let local = self_id.clone();
+                tokio::spawn(async move {
+                    connect_peer(id, connector, peers, mesh, local).await;
+                });
+            }
+            SwimPeerEvent::Down(node_id) => {
+                tcp_peers.lock().await.remove(&node_id);
+            }
+        }
     }
-
-    let mut databuf = BytesMut::new();
-    loop {
-        let (len, _) = socket.recv_from(&mut recv_buf).await?;
-        databuf.put_slice(&recv_buf[..len]);
-        let _ = tx_foca
-            .send(SwimInput::Data(databuf.split().freeze()))
-            .await;
-    }
+    Ok(())
 }
 
 struct PeerLink {
@@ -400,7 +527,7 @@ async fn connect_peer(
         return;
     };
     let (read_half, write_half) = tokio::io::split(tls);
-    let (write_tx, write_rx) = mpsc::channel::<Vec<u8>>(32);
+    let (write_tx, write_rx) = mpsc::channel::<Vec<u8>>(1024);
     peers.lock().await.insert(
         node_id.clone(),
         PeerLink {
@@ -410,19 +537,43 @@ async fn connect_peer(
 
     let _ = write_tx.try_send(MeshFrame::ping().encode());
     let _ = write_tx.try_send(MeshFrame::heartbeat(local_node_id.as_bytes()).encode());
-    tokio::spawn(peer_writer(write_half, write_rx));
-    tokio::spawn(peer_reader(read_half, node_id, ctx, write_tx));
+    tokio::spawn(peer_writer(
+        write_half,
+        write_rx,
+        Arc::clone(&peers),
+        node_id.clone(),
+        write_tx.clone(),
+    ));
+    tokio::spawn(peer_reader(read_half, node_id, ctx, write_tx, peers));
+}
+
+async fn drop_peer_link(
+    peers: &tokio::sync::Mutex<HashMap<String, PeerLink>>,
+    node_id: &str,
+    write_tx: &mpsc::Sender<Vec<u8>>,
+) {
+    let mut guard = peers.lock().await;
+    if guard
+        .get(node_id)
+        .is_some_and(|link| link.write_tx.same_channel(write_tx))
+    {
+        guard.remove(node_id);
+    }
 }
 
 async fn peer_writer(
     mut writer: tokio::io::WriteHalf<tokio_rustls::client::TlsStream<TcpStream>>,
     mut write_rx: mpsc::Receiver<Vec<u8>>,
+    peers: Arc<tokio::sync::Mutex<HashMap<String, PeerLink>>>,
+    node_id: String,
+    write_tx: mpsc::Sender<Vec<u8>>,
 ) {
     while let Some(bytes) = write_rx.recv().await {
         if writer.write_all(&bytes).await.is_err() {
             break;
         }
     }
+    drop_peer_link(&peers, &node_id, &write_tx).await;
 }
 
 async fn peer_reader(
@@ -430,6 +581,7 @@ async fn peer_reader(
     node_id: String,
     ctx: MeshCtx,
     reply_tx: mpsc::Sender<Vec<u8>>,
+    peers: Arc<tokio::sync::Mutex<HashMap<String, PeerLink>>>,
 ) {
     let mut dec = FrameDecoder::default();
     let mut read_buf = [0u8; 4096];
@@ -449,6 +601,7 @@ async fn peer_reader(
             Err(_) => break,
         }
     }
+    drop_peer_link(&peers, &node_id, &reply_tx).await;
 }
 
 async fn serve_inbound(
@@ -457,7 +610,7 @@ async fn serve_inbound(
     local_node_id: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (mut reader, write_half) = tokio::io::split(tls);
-    let (write_tx, write_rx) = mpsc::channel::<Vec<u8>>(32);
+    let (write_tx, write_rx) = mpsc::channel::<Vec<u8>>(1024);
     tokio::spawn(inbound_writer(write_half, write_rx));
     let _ = write_tx.try_send(MeshFrame::heartbeat(local_node_id.as_bytes()).encode());
     let mut dec = FrameDecoder::default();
@@ -476,7 +629,12 @@ async fn serve_inbound(
             let peer = peer_id.as_deref().unwrap_or("unknown-peer");
             if matches!(
                 frame.frame_type,
-                FrameType::OpSub | FrameType::OpUnsub | FrameType::OpMsg | FrameType::OpRaftRpc
+                FrameType::OpSub
+                    | FrameType::OpUnsub
+                    | FrameType::OpMsg
+                    | FrameType::OpRaftRpc
+                    | FrameType::OpQueueRpc
+                    | FrameType::OpQueueWake
             ) && peer_id.is_none()
             {
                 continue;
@@ -528,17 +686,19 @@ async fn dispatch_frame(
                 }
                 return Ok(());
             }
-            let Some(tx) = &ctx.raft_to_raft else {
+            let Some(router) = &ctx.raft_inbound else {
+                return Ok(());
+            };
+            let Some(tx) = router.sender_for(env.group_id) else {
                 return Ok(());
             };
             let (done_tx, reply_rx) = tokio::sync::oneshot::channel();
             if tx
-                .send(RpcToRaft {
+                .try_send(RpcToRaft {
                     from_peer: peer_id.to_string(),
                     envelope: env,
                     reply: done_tx,
                 })
-                .await
                 .is_err()
             {
                 return Ok(());
@@ -547,10 +707,54 @@ async fn dispatch_frame(
                 tokio::spawn(async move {
                     if let Ok(resp) = reply_rx.await {
                         if let Ok(payload) = resp.encode() {
-                            let _ = out.try_send(MeshFrame::op_raft_rpc(payload).encode());
+                            let _ = out.send(MeshFrame::op_raft_rpc(payload).encode()).await;
                         }
                     }
                 });
+            }
+            return Ok(());
+        }
+        FrameType::OpQueueRpc => {
+            ctx.metrics.record_recv(peer_id, FrameType::OpQueueRpc);
+            let Ok(env) = QueueRpcEnvelope::decode(&frame.payload) else {
+                return Ok(());
+            };
+            if env.is_response {
+                if let Some(pending) = &ctx.queue_pending {
+                    let _ = pending.complete_response(env);
+                }
+                return Ok(());
+            }
+            let Some(tx) = &ctx.queue_rpc_inbound else {
+                return Ok(());
+            };
+            let (done_tx, reply_rx) = tokio::sync::oneshot::channel();
+            if tx
+                .try_send(QueueRpcInbound {
+                    envelope: env,
+                    reply: done_tx,
+                })
+                .is_err()
+            {
+                return Ok(());
+            }
+            if let Some(out) = reply_tx {
+                tokio::spawn(async move {
+                    if let Ok(resp) = reply_rx.await {
+                        if let Ok(payload) = resp.encode() {
+                            let _ = out.try_send(MeshFrame::op_queue_rpc(payload).encode());
+                        }
+                    }
+                });
+            }
+            return Ok(());
+        }
+        FrameType::OpQueueWake => {
+            ctx.metrics.record_recv(peer_id, FrameType::OpQueueWake);
+            if let Some((tenant, queue)) = decode_wake(&frame.payload) {
+                if let Some(tx) = &ctx.queue_wake_inbound {
+                    let _ = tx.try_send(QueueWakeInbound { tenant, queue });
+                }
             }
             return Ok(());
         }

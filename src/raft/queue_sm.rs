@@ -13,6 +13,21 @@ use crate::id::{TenantId, Ulid};
 pub const DEFAULT_VISIBILITY_MS: u64 = 30_000;
 pub const DEFAULT_MAX_ATTEMPTS: i32 = 25;
 
+pub fn queue_shard_id(tenant: TenantId, queue_name: &str, k: usize) -> usize {
+    let k = k.max(1);
+    if k == 1 {
+        return 0;
+    }
+    let mut bytes = Vec::with_capacity(8 + queue_name.len());
+    bytes.extend_from_slice(&tenant.0.to_le_bytes());
+    bytes.extend_from_slice(queue_name.as_bytes());
+    (xxhash_rust::xxh64::xxh64(&bytes, 0) % (k as u64)) as usize
+}
+
+fn lease_token_matches(job_token: u64, provided: u64) -> bool {
+    provided != 0 && job_token == provided
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct QueueKey {
     pub tenant: TenantId,
@@ -243,6 +258,7 @@ pub enum QueueCommand {
         name: String,
     },
     ListDeletingQueues,
+    TimerSnapshot,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -254,6 +270,7 @@ pub enum ApplyError {
     LeaseMismatch,
     ActiveJobs,
     QueueDeleting,
+    Unavailable,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -292,12 +309,16 @@ pub enum ApplyOutcome {
     },
     DeletingQueues(Vec<(TenantId, String)>),
     WebhookOutbox(Vec<WebhookOutboxEntry>),
+    Timers {
+        leases: Vec<(Ulid, u64, u64)>,
+        promotes: Vec<(Ulid, u64)>,
+    },
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ApplySideEffect {
     pub wake: Vec<QueueKey>,
-    pub lease_deadlines: Vec<(Ulid, u64)>,
+    pub lease_deadlines: Vec<(Ulid, u64, u64)>,
     pub promote_at: Vec<(Ulid, u64)>,
     pub webhook_wake: Vec<Ulid>,
 }
@@ -444,7 +465,7 @@ pub fn apply(
                 job.started_at = Some(started.clone());
                 job.updated_at = started;
                 let lease_end = now_ms.saturating_add(visibility);
-                fx.lease_deadlines.push((job.id.clone(), lease_end));
+                fx.lease_deadlines.push((job.id.clone(), token, lease_end));
                 claimed.push(ClaimedJob {
                     job: job.clone(),
                     lease_token: token,
@@ -478,7 +499,7 @@ pub fn apply(
                 if job.worker_id != worker_id {
                     return Err(ApplyError::WorkerMismatch);
                 }
-                if job.lease_token != lease_token {
+                if !lease_token_matches(job.lease_token, lease_token) {
                     return Err(ApplyError::LeaseMismatch);
                 }
             }
@@ -612,7 +633,7 @@ pub fn apply(
                 if job.worker_id != worker_id {
                     return Err(ApplyError::WorkerMismatch);
                 }
-                if job.lease_token != lease_token {
+                if !lease_token_matches(job.lease_token, lease_token) {
                     return Err(ApplyError::LeaseMismatch);
                 }
             }
@@ -920,6 +941,42 @@ pub fn apply(
             }
             ApplyOutcome::DeletingQueues(out)
         }
+        QueueCommand::TimerSnapshot => {
+            let mut leases = Vec::new();
+            let mut promotes = Vec::new();
+            for job in state.jobs.values() {
+                match job.status {
+                    JobStatus::Running => {
+                        let key = QueueKey {
+                            tenant: job.tenant,
+                            name: job.queue.clone(),
+                        };
+                        let visibility = state
+                            .queues
+                            .get(&key)
+                            .map(|q| q.visibility_ms)
+                            .unwrap_or(DEFAULT_VISIBILITY_MS);
+                        let started = job
+                            .started_at
+                            .as_ref()
+                            .and_then(|s| rfc3339_to_ms(s))
+                            .unwrap_or(0);
+                        leases.push((
+                            job.id.clone(),
+                            job.lease_token,
+                            started.saturating_add(visibility),
+                        ));
+                    }
+                    JobStatus::Scheduled => {
+                        if let Some(at) = job.schedule_at.as_ref().and_then(|s| rfc3339_to_ms(s)) {
+                            promotes.push((job.id.clone(), at));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            ApplyOutcome::Timers { leases, promotes }
+        }
         QueueCommand::PromoteScheduled { job_id, now_ms } => {
             let key = {
                 let Some(job) = state.jobs.get(&job_id) else {
@@ -1200,8 +1257,8 @@ impl QueueStore {
         self.raft_tx
             .send(QueueWrite { cmd, reply: tx })
             .await
-            .map_err(|_| ApplyError::InvalidTransition)?;
-        let resp = rx.await.map_err(|_| ApplyError::InvalidTransition)??;
+            .map_err(|_| ApplyError::Unavailable)?;
+        let resp = rx.await.map_err(|_| ApplyError::Unavailable)??;
         Ok((resp.outcome, resp.side_effect))
     }
 
@@ -1416,6 +1473,45 @@ mod tests {
     }
 
     #[test]
+    fn shard_routing_matches_frozen_table() {
+        // Expected shard ids for K=8 were produced by an independent xxhash64
+        // implementation (Python `xxhash`), not by the function under test.
+        let golden: &[(TenantId, &str, usize)] = &[
+            (TenantId(0), "jobs", 7),
+            (TenantId(0), "emails", 7),
+            (TenantId(1), "jobs", 1),
+            (TenantId(1), "emails", 6),
+            (TenantId(42), "orders", 0),
+            (TenantId(42), "orders.high", 5),
+            (TenantId(1000), "default", 1),
+            (TenantId(-7), "weird-queue", 5),
+            (TenantId(9223372036854775807), "q", 3),
+            (TenantId(123456789), "image-processing", 5),
+        ];
+        for (tenant, queue, want) in golden {
+            assert_eq!(
+                queue_shard_id(*tenant, queue, 8),
+                *want,
+                "shard for ({tenant:?}, {queue})"
+            );
+        }
+    }
+
+    #[test]
+    fn shard_routing_is_stable_and_bounded() {
+        for k in [1usize, 2, 4, 8, 16] {
+            for t in 0..50i64 {
+                for q in ["a", "b", "orders", "q.high", "q.low"] {
+                    let s = queue_shard_id(TenantId(t), q, k);
+                    assert!(s < k, "shard {s} out of range for k={k}");
+                    assert_eq!(s, queue_shard_id(TenantId(t), q, k), "unstable");
+                }
+            }
+        }
+        assert_eq!(queue_shard_id(TenantId(999), "whatever", 1), 0);
+    }
+
+    #[test]
     fn stale_lease_token_ack_rejected() {
         let mut state = QueueState::new();
         let tenant = TenantId(1);
@@ -1458,6 +1554,184 @@ mod tests {
                     lease_token: token + 1,
                     result: None,
                     now_ms: 3,
+                },
+            ),
+            Err(ApplyError::LeaseMismatch)
+        ));
+        assert!(matches!(
+            apply(
+                &mut state,
+                QueueCommand::Nack {
+                    tenant: TenantId(1),
+                    queue: "q".into(),
+                    job_id,
+                    worker_id: "w".into(),
+                    lease_token: token + 1,
+                    reason: "fail".into(),
+                    retry_delay_ms: None,
+                    now_ms: 4,
+                },
+            ),
+            Err(ApplyError::LeaseMismatch)
+        ));
+    }
+
+    #[test]
+    fn stale_token_and_token_zero_rejected_after_repull() {
+        let mut state = QueueState::new();
+        let tenant = TenantId(1);
+        let queue = "q".to_string();
+        let job_id = UlidGenerator::new().generate();
+        apply(
+            &mut state,
+            QueueCommand::Enqueue {
+                tenant,
+                queue: queue.clone(),
+                job_id: job_id.clone(),
+                payload: serde_json::json!({}),
+                schedule_at_ms: None,
+                now_ms: 1,
+            },
+        )
+        .unwrap();
+        let (ApplyOutcome::Claimed(first), _) = apply(
+            &mut state,
+            QueueCommand::Claim {
+                tenant,
+                queue: queue.clone(),
+                worker_id: "w".into(),
+                batch: 1,
+                now_ms: 2,
+            },
+        )
+        .unwrap() else {
+            panic!("claimed");
+        };
+        let old = first[0].lease_token;
+        apply(
+            &mut state,
+            QueueCommand::LeaseExpired {
+                job_id: job_id.clone(),
+                lease_token: old,
+                now_ms: 2 + DEFAULT_VISIBILITY_MS + 1,
+            },
+        )
+        .unwrap();
+        let (ApplyOutcome::Claimed(second), _) = apply(
+            &mut state,
+            QueueCommand::Claim {
+                tenant,
+                queue: queue.clone(),
+                worker_id: "w".into(),
+                batch: 1,
+                now_ms: 2 + DEFAULT_VISIBILITY_MS + 2,
+            },
+        )
+        .unwrap() else {
+            panic!("reclaimed");
+        };
+        let new = second[0].lease_token;
+        assert_ne!(old, new);
+        assert!(matches!(
+            apply(
+                &mut state,
+                QueueCommand::Ack {
+                    tenant,
+                    queue: queue.clone(),
+                    job_id: job_id.clone(),
+                    worker_id: "w".into(),
+                    lease_token: old,
+                    result: None,
+                    now_ms: 2 + DEFAULT_VISIBILITY_MS + 3,
+                },
+            ),
+            Err(ApplyError::LeaseMismatch)
+        ));
+        assert!(matches!(
+            apply(
+                &mut state,
+                QueueCommand::Ack {
+                    tenant,
+                    queue: queue.clone(),
+                    job_id: job_id.clone(),
+                    worker_id: "w".into(),
+                    lease_token: 0,
+                    result: None,
+                    now_ms: 2 + DEFAULT_VISIBILITY_MS + 3,
+                },
+            ),
+            Err(ApplyError::LeaseMismatch)
+        ));
+        apply(
+            &mut state,
+            QueueCommand::Ack {
+                tenant,
+                queue,
+                job_id,
+                worker_id: "w".into(),
+                lease_token: new,
+                result: None,
+                now_ms: 2 + DEFAULT_VISIBILITY_MS + 4,
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn token_zero_ack_is_rejected() {
+        let mut state = QueueState::new();
+        let tenant = TenantId(1);
+        let queue = "q".to_string();
+        let job_id = UlidGenerator::new().generate();
+        apply(
+            &mut state,
+            QueueCommand::Enqueue {
+                tenant,
+                queue: queue.clone(),
+                job_id: job_id.clone(),
+                payload: serde_json::json!({}),
+                schedule_at_ms: None,
+                now_ms: 1,
+            },
+        )
+        .unwrap();
+        apply(
+            &mut state,
+            QueueCommand::Claim {
+                tenant,
+                queue: queue.clone(),
+                worker_id: "w".into(),
+                batch: 1,
+                now_ms: 2,
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            apply(
+                &mut state,
+                QueueCommand::Ack {
+                    tenant,
+                    queue: queue.clone(),
+                    job_id: job_id.clone(),
+                    worker_id: "other".into(),
+                    lease_token: 0,
+                    result: None,
+                    now_ms: 3,
+                },
+            ),
+            Err(ApplyError::WorkerMismatch)
+        ));
+        assert!(matches!(
+            apply(
+                &mut state,
+                QueueCommand::Ack {
+                    tenant,
+                    queue,
+                    job_id,
+                    worker_id: "w".into(),
+                    lease_token: 0,
+                    result: None,
+                    now_ms: 4,
                 },
             ),
             Err(ApplyError::LeaseMismatch)

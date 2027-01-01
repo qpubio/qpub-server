@@ -47,6 +47,7 @@ start_one_rust_node() {
       CLUSTER_MODE=cluster \
       NODE_ID="$node_id" \
       SEEDS="$seeds" \
+      CLUSTER_BOOTSTRAP="$([ "$idx" -eq 1 ] && echo 1 || echo 0)" \
       PORT_CONTROL_API="$control" \
       PORT_REST_API="$rest" \
       PORT_WEBSOCKET="$ws" \
@@ -146,11 +147,29 @@ start() {
   done
 }
 
+wait_pid() {
+  local pid="$1"
+  kill "$pid" 2>/dev/null || true
+  for _ in $(seq 100); do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  kill -9 "$pid" 2>/dev/null || true
+  for _ in $(seq 50); do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.1
+  done
+}
+
 stop() {
   if [ -d "$pid_dir" ]; then
     for f in "$pid_dir"/*.pid; do
       [ -f "$f" ] || continue
-      kill "$(cat "$f")" 2>/dev/null || true
+      wait_pid "$(cat "$f")"
       rm -f "$f"
     done
   fi
@@ -159,20 +178,18 @@ stop() {
     pid_or_count="$(cat "$pidfile")"
     if [[ "$pid_or_count" =~ ^[0-9]+$ ]] && [ "$pid_or_count" -lt 20 ] 2>/dev/null; then
       rm -f "$pidfile"
-      return 0
+    else
+      wait_pid "$pid_or_count"
+      rm -f "$pidfile"
     fi
-    local pid="$pid_or_count"
-    kill "$pid" 2>/dev/null || true
-    for _ in $(seq 100); do
-      if ! kill -0 "$pid" 2>/dev/null; then
-        rm -f "$pidfile"
-        return 0
-      fi
+  fi
+  local port
+  for port in 8091 8111 8131 8191 8211 8231 8291 8311 8331; do
+    for _ in $(seq 50); do
+      curl -fs "http://127.0.0.1:$port/health" >/dev/null || break
       sleep 0.1
     done
-    kill -9 "$pid" 2>/dev/null || true
-    rm -f "$pidfile"
-  fi
+  done
 }
 
 case "${1:-}" in

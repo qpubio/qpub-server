@@ -1,0 +1,14 @@
+scenario queue-c32-j20000
+run 4
+command qpub-bench queue -jobs 20000 -warmup-jobs 1000 -c 32 -batch 1
+started 2026-12-31T23:59:26Z
+uptime  3:29  up 1 day, 12:18, 3 users, load averages: 19.93 22.53 22.28
+top CPU consumers before the run:
+233.0 /Applications/V2Box.app/Contents/PlugIns/PacketTunnel.appex/Contents/MacOS/PacketTunnel
+ 45.8 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 30.6 /Users/ali/Dev/qpub/wt-p12-raft-cluster-queues/bench/baseline/go-edefc7c/.run/rust/bin/qpub-server
+ 18.8 /Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/MacOS/Resolve
+  9.0 /Applications/V2Box.app/Contents/MacOS/V2Box
+  4.7 /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock
+  4.0 grok-agents
+  4.0 /Users/ali/Dev/qpub/wt-p12-raft-cluster-queues/bench/baseline/go-edefc7c/.run/rust/bin/qpub-server

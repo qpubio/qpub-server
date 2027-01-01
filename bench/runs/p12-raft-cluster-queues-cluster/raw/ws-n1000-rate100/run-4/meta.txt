@@ -1,0 +1,14 @@
+scenario ws-n1000-rate100
+run 4
+command qpub-bench ws -subs 1000 -mode rate -rate 100 -warmup 5s -duration 30s
+started 2026-12-31T23:57:21Z
+uptime  3:27  up 1 day, 12:16, 3 users, load averages: 22.95 24.13 22.74
+top CPU consumers before the run:
+229.8 /Applications/V2Box.app/Contents/PlugIns/PacketTunnel.appex/Contents/MacOS/PacketTunnel
+ 33.8 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 25.2 /System/Applications/QuickTime Player.app/Contents/MacOS/QuickTime Player
+ 16.6 /Users/ali/Dev/qpub/wt-p12-raft-cluster-queues/bench/baseline/go-edefc7c/.run/rust/bin/qpub-server
+  4.6 /Users/ali/Dev/qpub/wt-p12-raft-cluster-queues/bench/baseline/go-edefc7c/.run/rust/bin/qpub-server
+  3.9 /Users/ali/Dev/qpub/wt-p12-raft-cluster-queues/bench/baseline/go-edefc7c/.run/rust/bin/qpub-server
+  3.2 /usr/sbin/coreaudiod
+  3.1 grok-agents

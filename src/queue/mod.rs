@@ -1,5 +1,4 @@
-//! Durable queue API backed by Raft Group 1.
-
+pub mod cluster;
 pub mod maintenance;
 pub mod retry;
 pub mod service;

@@ -1,15 +1,23 @@
-//! Mesh `OP_RAFT_RPC` payloads for Group 0 (meta) openraft and control forward.
-
-use openraft::raft::{AppendEntriesRequest, StreamAppendResult, VoteRequest, VoteResponse};
+use openraft::raft::{
+    AppendEntriesRequest, StreamAppendResult, TransferLeaderRequest, TransferLeaderResponse,
+    VoteRequest, VoteResponse,
+};
 use openraft::type_config::alias::{SnapshotMetaOf, VoteOf};
 use serde::{Deserialize, Serialize};
 
 use super::meta_sm::{ApplyError, ApplyOutcome, MetaCommand};
-use super::MetaRaftConfig;
+use super::{MetaRaftConfig, QueueRaftConfig};
 
-pub const RPC_WIRE_VERSION: u8 = 1;
+pub const RPC_WIRE_VERSION: u8 = 2;
 
-/// Raft + control operations carried inside `FrameType::OpRaftRpc`.
+pub const GROUP_META: u64 = 0;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum RaftRpcBody {
+    Meta(RaftMeshCall),
+    Queue(QueueRaftCall),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum RaftMeshCall {
     AppendEntries(AppendEntriesRequest<MetaRaftConfig>),
@@ -26,6 +34,24 @@ pub enum RaftMeshCall {
         cmd: MetaCommand,
     },
     ForwardMetaReply(Result<ApplyOutcome, ApplyError>),
+    AppendEntriesFatal(String),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum QueueRaftCall {
+    AppendEntries(AppendEntriesRequest<QueueRaftConfig>),
+    AppendEntriesReply(StreamAppendResult<QueueRaftConfig>),
+    Vote(VoteRequest<QueueRaftConfig>),
+    VoteReply(Result<VoteResponse<QueueRaftConfig>, StreamVoteError>),
+    InstallSnapshot {
+        vote: VoteOf<QueueRaftConfig>,
+        meta: SnapshotMetaOf<QueueRaftConfig>,
+        data: Vec<u8>,
+    },
+    InstallSnapshotReply(Result<(), StreamSnapshotError>),
+    TransferLeader(TransferLeaderRequest<QueueRaftConfig>),
+    TransferLeaderReply(TransferLeaderResponse<QueueRaftConfig>),
+    AppendEntriesFatal(String),
 }
 
 /// Serializable vote failure (mirrors common `RaftError` cases on wire).
@@ -42,48 +68,58 @@ pub enum StreamSnapshotError {
     Other(String),
 }
 
-/// Request/response envelope with correlation id.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct OpRaftRpcEnvelope {
     pub version: u8,
+    pub group_id: u64,
     pub correlation_id: u64,
     pub from_node: String,
     pub is_response: bool,
-    pub body: RaftMeshCall,
+    pub body: RaftRpcBody,
 }
 
 impl OpRaftRpcEnvelope {
-    pub fn request(from: &str, id: u64, body: RaftMeshCall) -> Self {
+    pub fn meta_request(from: &str, id: u64, body: RaftMeshCall) -> Self {
+        Self::new(GROUP_META, from, id, false, RaftRpcBody::Meta(body))
+    }
+
+    pub fn meta_response(from: &str, id: u64, body: RaftMeshCall) -> Self {
+        Self::new(GROUP_META, from, id, true, RaftRpcBody::Meta(body))
+    }
+
+    pub fn queue_request(from: &str, id: u64, group_id: u64, body: QueueRaftCall) -> Self {
+        Self::new(group_id, from, id, false, RaftRpcBody::Queue(body))
+    }
+
+    pub fn queue_response(from: &str, id: u64, group_id: u64, body: QueueRaftCall) -> Self {
+        Self::new(group_id, from, id, true, RaftRpcBody::Queue(body))
+    }
+
+    fn new(group_id: u64, from: &str, id: u64, is_response: bool, body: RaftRpcBody) -> Self {
         Self {
             version: RPC_WIRE_VERSION,
+            group_id,
             correlation_id: id,
             from_node: from.to_string(),
-            is_response: false,
+            is_response,
             body,
         }
     }
 
-    pub fn response(from: &str, id: u64, body: RaftMeshCall) -> Self {
-        Self {
-            version: RPC_WIRE_VERSION,
-            correlation_id: id,
-            from_node: from.to_string(),
-            is_response: true,
-            body,
-        }
+    // MessagePack: queue replication carries `serde_json::Value` job payloads,
+    // which bincode cannot deserialize.
+    pub fn encode(&self) -> Result<Vec<u8>, rmp_serde::encode::Error> {
+        rmp_serde::to_vec(self)
     }
 
-    pub fn encode(&self) -> Result<Vec<u8>, bincode::Error> {
-        bincode::serialize(self)
-    }
-
-    pub fn decode(bytes: &[u8]) -> Result<Self, bincode::Error> {
-        let env: Self = bincode::deserialize(bytes)?;
+    pub fn decode(bytes: &[u8]) -> Result<Self, rmp_serde::decode::Error> {
+        use serde::de::Error as _;
+        let env: Self = rmp_serde::from_slice(bytes)?;
         if env.version != RPC_WIRE_VERSION {
-            return Err(bincode::Error::new(bincode::ErrorKind::Custom(format!(
+            return Err(rmp_serde::decode::Error::custom(format!(
                 "unsupported raft rpc version {}",
                 env.version
-            ))));
+            )));
         }
         Ok(env)
     }
@@ -106,26 +142,27 @@ mod tests {
     use openraft::Vote;
 
     #[test]
-    fn envelope_round_trip() {
+    fn meta_envelope_round_trip() {
         let vote = VoteRequest {
             vote: Vote::new(1, raft_node_id("node-1")),
             last_log_id: None,
             leadership_transfer_from: None,
         };
-        let env = OpRaftRpcEnvelope::request("node-1", 42, RaftMeshCall::Vote(vote.clone()));
+        let env = OpRaftRpcEnvelope::meta_request("node-1", 42, RaftMeshCall::Vote(vote.clone()));
         let bytes = env.encode().expect("encode");
         let back = OpRaftRpcEnvelope::decode(&bytes).expect("decode");
         assert_eq!(back.correlation_id, 42);
+        assert_eq!(back.group_id, GROUP_META);
         assert!(!back.is_response);
         match back.body {
-            RaftMeshCall::Vote(v) => assert_eq!(v.vote, vote.vote),
+            RaftRpcBody::Meta(RaftMeshCall::Vote(v)) => assert_eq!(v.vote, vote.vote),
             _ => panic!("wrong variant"),
         }
     }
 
     #[test]
     fn forward_meta_round_trip() {
-        let env = OpRaftRpcEnvelope::response(
+        let env = OpRaftRpcEnvelope::meta_response(
             "node-2",
             9,
             RaftMeshCall::ForwardMetaReply(Ok(ApplyOutcome::Ack)),
@@ -134,8 +171,44 @@ mod tests {
         let back = OpRaftRpcEnvelope::decode(&bytes).expect("decode");
         assert!(back.is_response);
         match back.body {
-            RaftMeshCall::ForwardMetaReply(Ok(ApplyOutcome::Ack)) => {}
+            RaftRpcBody::Meta(RaftMeshCall::ForwardMetaReply(Ok(ApplyOutcome::Ack))) => {}
             other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn queue_envelope_round_trip_carries_group() {
+        let vote = VoteRequest {
+            vote: Vote::new(3, raft_node_id("node-3")),
+            last_log_id: None,
+            leadership_transfer_from: None,
+        };
+        let env = OpRaftRpcEnvelope::queue_request("node-3", 7, 5, QueueRaftCall::Vote(vote));
+        let bytes = env.encode().expect("encode");
+        let back = OpRaftRpcEnvelope::decode(&bytes).expect("decode");
+        assert_eq!(back.group_id, 5);
+        assert!(matches!(
+            back.body,
+            RaftRpcBody::Queue(QueueRaftCall::Vote(_))
+        ));
+    }
+
+    #[test]
+    fn queue_transfer_leader_round_trip() {
+        let req = TransferLeaderRequest::new(
+            Vote::new(2, raft_node_id("node-1")),
+            raft_node_id("node-2"),
+            None,
+        );
+        let env =
+            OpRaftRpcEnvelope::queue_request("node-1", 11, 3, QueueRaftCall::TransferLeader(req));
+        let bytes = env.encode().expect("encode");
+        let back = OpRaftRpcEnvelope::decode(&bytes).expect("decode");
+        match back.body {
+            RaftRpcBody::Queue(QueueRaftCall::TransferLeader(got)) => {
+                assert_eq!(*got.to_node_id(), raft_node_id("node-2"));
+            }
+            other => panic!("expected transfer, got {other:?}"),
         }
     }
 }
