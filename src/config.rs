@@ -66,6 +66,36 @@ impl Config {
             ClusterMode::Cluster => self.queue_shards.max(1),
         }
     }
+
+    pub fn pin_queue_layout(&self) -> Result<(), String> {
+        if self.cluster_mode == ClusterMode::Cluster && self.raft_replicas > 3 {
+            return Err(format!(
+                "RAFT_REPLICAS={} is above the cluster cap of 3",
+                self.raft_replicas
+            ));
+        }
+        std::fs::create_dir_all(&self.data_dir).map_err(|e| format!("data dir: {e}"))?;
+        let path = self.data_dir.join("queue-layout");
+        let mode = match self.cluster_mode {
+            ClusterMode::Standalone => "standalone",
+            ClusterMode::Cluster => "cluster",
+        };
+        let body = format!("mode={mode}\nshards={}\n", self.queue_shard_count());
+        if path.exists() {
+            let existing =
+                std::fs::read_to_string(&path).map_err(|e| format!("queue-layout: {e}"))?;
+            if existing != body {
+                return Err(format!(
+                    "queue-layout mismatch in {}: stored {:?}, current {:?}",
+                    path.display(),
+                    existing.trim(),
+                    body.trim()
+                ));
+            }
+            return Ok(());
+        }
+        std::fs::write(&path, body).map_err(|e| format!("queue-layout: {e}"))
+    }
 }
 
 impl Config {
@@ -212,4 +242,42 @@ fn port(name: &str, default: u16) -> u16 {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(default)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(dir: PathBuf, mode: ClusterMode, shards: usize) -> Config {
+        Config {
+            cluster_mode: mode,
+            mesh: None,
+            port_control: 1,
+            port_rest: 1,
+            port_websocket: 1,
+            control_token: String::new(),
+            hash_length: 11,
+            data_dir: dir,
+            fsync: FsyncMode::Plain,
+            token: TokenConfig {
+                signing_method: "HS256".into(),
+                api_key_duration_secs: 1,
+                api_key_max_duration_secs: 1,
+            },
+            queue_shards: shards,
+            raft_replicas: 3,
+        }
+    }
+
+    #[test]
+    fn pin_queue_layout_refuses_shard_or_mode_mismatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let cluster = cfg(dir.path().to_path_buf(), ClusterMode::Cluster, 4);
+        cluster.pin_queue_layout().unwrap();
+        cluster.pin_queue_layout().unwrap();
+        let other_k = cfg(dir.path().to_path_buf(), ClusterMode::Cluster, 8);
+        assert!(other_k.pin_queue_layout().is_err());
+        let standalone = cfg(dir.path().to_path_buf(), ClusterMode::Standalone, 8);
+        assert!(standalone.pin_queue_layout().is_err());
+    }
 }

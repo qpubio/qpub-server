@@ -443,10 +443,17 @@ async fn run_mesh(
                     QueueToMesh::Wake { tenant, queue } => {
                         let payload = encode_wake(tenant, &queue);
                         let wire = MeshFrame::op_queue_wake(payload).encode();
-                        let guard = peers_out.lock().await;
-                        for (id, link) in guard.iter() {
-                            metrics_out.record_sent(id, FrameType::OpQueueWake);
-                            let _ = link.write_tx.try_send(wire.clone());
+                        let links: Vec<(String, mpsc::Sender<Vec<u8>>)> = {
+                            let guard = peers_out.lock().await;
+                            guard
+                                .iter()
+                                .map(|(id, link)| (id.clone(), link.write_tx.clone()))
+                                .collect()
+                        };
+                        for (id, tx) in links {
+                            if tx.send(wire.clone()).await.is_ok() {
+                                metrics_out.record_sent(&id, FrameType::OpQueueWake);
+                            }
                         }
                     }
                 }
@@ -746,7 +753,7 @@ async fn dispatch_frame(
             ctx.metrics.record_recv(peer_id, FrameType::OpQueueWake);
             if let Some((tenant, queue)) = decode_wake(&frame.payload) {
                 if let Some(tx) = &ctx.queue_wake_inbound {
-                    let _ = tx.send(QueueWakeInbound { tenant, queue }).await;
+                    let _ = tx.try_send(QueueWakeInbound { tenant, queue });
                 }
             }
             return Ok(());

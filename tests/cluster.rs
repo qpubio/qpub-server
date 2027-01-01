@@ -125,10 +125,28 @@ impl Node {
         seeds: &str,
         data_dir: &std::path::Path,
     ) -> Self {
+        Self::spawn_reusing_data_sharded(
+            name, control, rest, ws, mesh_tcp, mesh_udp, seeds, data_dir, 8,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_reusing_data_sharded(
+        name: &str,
+        control: u16,
+        rest: u16,
+        ws: u16,
+        mesh_tcp: u16,
+        mesh_udp: u16,
+        seeds: &str,
+        data_dir: &std::path::Path,
+        shards: usize,
+    ) -> Self {
         let child = Command::new(BIN)
             .env("CLUSTER_MODE", "cluster")
             .env("NODE_ID", name)
             .env("SEEDS", seeds)
+            .env("QUEUE_SHARDS", shards.to_string())
             .env("PORT_CONTROL_API", control.to_string())
             .env("PORT_REST_API", rest.to_string())
             .env("PORT_WEBSOCKET", ws.to_string())
@@ -1324,11 +1342,22 @@ fn p12_parked_pull_wakes_across_nodes() {
         .header("authorization", &auth)
         .json(&json!({ "worker_id": "parked" }))
         .send()
+        .expect("cross-node ack without token");
+    assert_eq!(
+        resp.status().as_u16(),
+        409,
+        "cross-node ack without lease_token must fail"
+    );
+    let resp = client
+        .post(&url)
+        .header("authorization", &auth)
+        .json(&json!({ "worker_id": "parked", "lease_token": jobs[0].1 }))
+        .send()
         .expect("cross-node ack");
     assert_eq!(
         resp.status().as_u16(),
         200,
-        "worker_id-only ack on another node"
+        "cross-node ack with lease_token"
     );
 }
 
@@ -1388,6 +1417,7 @@ fn p12_queue_exactly_once_across_shard_leader_kill() {
     let ack_fail: Arc<Mutex<HashMap<u16, u32>>> = Arc::new(Mutex::new(HashMap::new()));
     let next_seq = Arc::new(AtomicUsize::new(0));
     let produce_failed = Arc::new(AtomicUsize::new(0));
+    let produced = Arc::new(AtomicUsize::new(0));
     let err_window: Arc<Mutex<(Option<Instant>, Option<Instant>)>> =
         Arc::new(Mutex::new((None, None)));
     let stop = Arc::new(AtomicBool::new(false));
@@ -1399,6 +1429,7 @@ fn p12_queue_exactly_once_across_shard_leader_kill() {
         let next_seq = Arc::clone(&next_seq);
         let err_window = Arc::clone(&err_window);
         let produce_failed = Arc::clone(&produce_failed);
+        let produced = Arc::clone(&produced);
         producers.push(std::thread::spawn(move || {
             let client = reqwest::blocking::Client::builder()
                 .timeout(Duration::from_secs(8))
@@ -1415,6 +1446,7 @@ fn p12_queue_exactly_once_across_shard_leader_kill() {
                 loop {
                     let rest = rests[(seq + attempt) % rests.len()];
                     if q_enqueue(&client, rest, &auth, q, seq as i64) == 201 {
+                        produced.fetch_add(1, Ordering::SeqCst);
                         break;
                     }
                     if enq_start.elapsed() > Duration::from_secs(60) {
@@ -1521,7 +1553,8 @@ fn p12_queue_exactly_once_across_shard_leader_kill() {
     loop {
         let distinct = acked.lock().unwrap().len();
         let (completed, active) = q_totals(&survivors, &tpath, &queues);
-        if active == 0 && completed as usize >= total {
+        let want = produced.load(Ordering::SeqCst);
+        if active == 0 && completed as usize >= want && want >= total {
             break;
         }
         if last_log.elapsed() > Duration::from_secs(5) {
@@ -1571,11 +1604,17 @@ fn p12_queue_exactly_once_across_shard_leader_kill() {
         }
         std::thread::sleep(Duration::from_millis(250));
     };
+    let want = produced.load(Ordering::SeqCst);
     assert!(
-        completed as usize >= total,
-        "server completed {completed} jobs, want at least {total}"
+        completed as usize >= want,
+        "server completed {completed} jobs, want at least {want} successful 201s"
     );
     assert_eq!(active, 0, "no active jobs left on server");
+    if completed as usize > want || want > total {
+        eprintln!(
+            "P12 duplicate enqueue detection: {want} successful 201s, {completed} completed, {total} seqs"
+        );
+    }
 
     let window = err_window.lock().unwrap();
     let window_ms = match (window.0, window.1) {
@@ -1586,6 +1625,116 @@ fn p12_queue_exactly_once_across_shard_leader_kill() {
         "P12 exactly-once: killed shard-leader control :{kill_port}; enqueue-error window {window_ms}ms; drained in {:?} after kill",
         kill_at.elapsed()
     );
+}
+
+#[test]
+fn p12_shard_restart_recovers_enqueued_job() {
+    let _guard = cluster_guard();
+    let shards = 4;
+    let seed_n1 = "node-1@127.0.0.1:14152:14151";
+    let seed_all = format!("{seed_n1},node-2@127.0.0.1:14252:14251");
+    let n1_data = tempfile::tempdir().expect("n1 data");
+    let n2_data = tempfile::tempdir().expect("n2 data");
+    let n3_data = tempfile::tempdir().expect("n3 data");
+    let n1 = Node::spawn_reusing_data_sharded(
+        "node-1",
+        14091,
+        14111,
+        14131,
+        14151,
+        14152,
+        "",
+        n1_data.path(),
+        shards,
+    );
+    n1.wait_healthy();
+    let n2 = Node::spawn_reusing_data_sharded(
+        "node-2",
+        14191,
+        14211,
+        14231,
+        14251,
+        14252,
+        seed_n1,
+        n2_data.path(),
+        shards,
+    );
+    n2.wait_healthy();
+    let n3 = Node::spawn_reusing_data_sharded(
+        "node-3",
+        14291,
+        14311,
+        14331,
+        14351,
+        14352,
+        &seed_all,
+        n3_data.path(),
+        shards,
+    );
+    n3.wait_healthy();
+    let controls = [n1.control_port, n2.control_port, n3.control_port];
+    wait_alive(n1.control_port, 3, Duration::from_secs(20));
+    let tenant = 14001;
+    let auth = provision_tenant(n1.control_port, tenant);
+    wait_tenant(n2.control_port, tenant, Duration::from_secs(30));
+    wait_tenant(n3.control_port, tenant, Duration::from_secs(30));
+    wait_all_shards_have_leader(&controls, shards, Duration::from_secs(60));
+    wait_all_shards_replicated(&controls, shards, 3, Duration::from_secs(90));
+
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    assert_eq!(q_enqueue(&client, 14111, &auth, "restartq", 42), 201);
+
+    let pid = n1._child.id();
+    Command::new("kill")
+        .args(["-9", &pid.to_string()])
+        .status()
+        .expect("kill");
+    let restarted = Node::spawn_reusing_data_sharded(
+        "node-1",
+        14091,
+        14111,
+        14131,
+        14151,
+        14152,
+        &seed_all,
+        n1_data.path(),
+        shards,
+    );
+    restarted.wait_healthy();
+    wait_alive(n2.control_port, 3, Duration::from_secs(30));
+    wait_all_shards_have_leader(
+        &[restarted.control_port, n2.control_port, n3.control_port],
+        shards,
+        Duration::from_secs(60),
+    );
+    wait_all_shards_replicated(
+        &[restarted.control_port, n2.control_port, n3.control_port],
+        shards,
+        3,
+        Duration::from_secs(90),
+    );
+    let jobs = loop_pull(&client, &[14111, 14211, 14311], &auth, "restartq", "rw");
+    assert_eq!(jobs[0].2, 42);
+    let mut acked = 0u16;
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(20) {
+        for rest in [14111, 14211, 14311] {
+            acked = q_ack(
+                &client, rest, &auth, "restartq", &jobs[0].0, "rw", jobs[0].1,
+            );
+            if acked == 200 || acked == 409 {
+                break;
+            }
+        }
+        if acked == 200 || acked == 409 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(acked, 200, "ack after shard restart");
 }
 
 fn loop_pull(

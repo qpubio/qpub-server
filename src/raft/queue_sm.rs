@@ -24,10 +24,8 @@ pub fn queue_shard_id(tenant: TenantId, queue_name: &str, k: usize) -> usize {
     (xxhash_rust::xxh64::xxh64(&bytes, 0) % (k as u64)) as usize
 }
 
-/// Live leases start at 1. Token 0 on ack/nack means the client sent only
-/// `worker_id`; the matching worker's current lease is accepted.
 fn lease_token_matches(job_token: u64, provided: u64) -> bool {
-    provided == 0 || job_token == provided
+    provided != 0 && job_token == provided
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1579,7 +1577,108 @@ mod tests {
     }
 
     #[test]
-    fn worker_id_only_ack_accepts_live_lease() {
+    fn stale_token_and_token_zero_rejected_after_repull() {
+        let mut state = QueueState::new();
+        let tenant = TenantId(1);
+        let queue = "q".to_string();
+        let job_id = UlidGenerator::new().generate();
+        apply(
+            &mut state,
+            QueueCommand::Enqueue {
+                tenant,
+                queue: queue.clone(),
+                job_id: job_id.clone(),
+                payload: serde_json::json!({}),
+                schedule_at_ms: None,
+                now_ms: 1,
+            },
+        )
+        .unwrap();
+        let (ApplyOutcome::Claimed(first), _) = apply(
+            &mut state,
+            QueueCommand::Claim {
+                tenant,
+                queue: queue.clone(),
+                worker_id: "w".into(),
+                batch: 1,
+                now_ms: 2,
+            },
+        )
+        .unwrap() else {
+            panic!("claimed");
+        };
+        let old = first[0].lease_token;
+        apply(
+            &mut state,
+            QueueCommand::LeaseExpired {
+                job_id: job_id.clone(),
+                lease_token: old,
+                now_ms: 2 + DEFAULT_VISIBILITY_MS + 1,
+            },
+        )
+        .unwrap();
+        let (ApplyOutcome::Claimed(second), _) = apply(
+            &mut state,
+            QueueCommand::Claim {
+                tenant,
+                queue: queue.clone(),
+                worker_id: "w".into(),
+                batch: 1,
+                now_ms: 2 + DEFAULT_VISIBILITY_MS + 2,
+            },
+        )
+        .unwrap() else {
+            panic!("reclaimed");
+        };
+        let new = second[0].lease_token;
+        assert_ne!(old, new);
+        assert!(matches!(
+            apply(
+                &mut state,
+                QueueCommand::Ack {
+                    tenant,
+                    queue: queue.clone(),
+                    job_id: job_id.clone(),
+                    worker_id: "w".into(),
+                    lease_token: old,
+                    result: None,
+                    now_ms: 2 + DEFAULT_VISIBILITY_MS + 3,
+                },
+            ),
+            Err(ApplyError::LeaseMismatch)
+        ));
+        assert!(matches!(
+            apply(
+                &mut state,
+                QueueCommand::Ack {
+                    tenant,
+                    queue: queue.clone(),
+                    job_id: job_id.clone(),
+                    worker_id: "w".into(),
+                    lease_token: 0,
+                    result: None,
+                    now_ms: 2 + DEFAULT_VISIBILITY_MS + 3,
+                },
+            ),
+            Err(ApplyError::LeaseMismatch)
+        ));
+        apply(
+            &mut state,
+            QueueCommand::Ack {
+                tenant,
+                queue,
+                job_id,
+                worker_id: "w".into(),
+                lease_token: new,
+                result: None,
+                now_ms: 2 + DEFAULT_VISIBILITY_MS + 4,
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn token_zero_ack_is_rejected() {
         let mut state = QueueState::new();
         let tenant = TenantId(1);
         let queue = "q".to_string();
@@ -1622,18 +1721,20 @@ mod tests {
             ),
             Err(ApplyError::WorkerMismatch)
         ));
-        apply(
-            &mut state,
-            QueueCommand::Ack {
-                tenant,
-                queue,
-                job_id,
-                worker_id: "w".into(),
-                lease_token: 0,
-                result: None,
-                now_ms: 4,
-            },
-        )
-        .unwrap();
+        assert!(matches!(
+            apply(
+                &mut state,
+                QueueCommand::Ack {
+                    tenant,
+                    queue,
+                    job_id,
+                    worker_id: "w".into(),
+                    lease_token: 0,
+                    result: None,
+                    now_ms: 4,
+                },
+            ),
+            Err(ApplyError::LeaseMismatch)
+        ));
     }
 }

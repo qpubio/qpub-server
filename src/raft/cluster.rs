@@ -13,8 +13,8 @@ use openraft::impls::ChangeMembers;
 use openraft::network::v2::RaftNetworkV2;
 use openraft::network::{RPCOption, RaftNetworkFactory};
 use openraft::raft::{
-    AppendEntriesRequest, AppendResult, SnapshotResponse, StreamAppendResult,
-    TransferLeaderRequest, TransferLeaderResponse, VoteRequest, VoteResponse,
+    AppendEntriesRequest, AppendResult, SnapshotResponse, TransferLeaderRequest,
+    TransferLeaderResponse, VoteRequest, VoteResponse,
 };
 use openraft::rt::WatchReceiver;
 use openraft::type_config::alias::{SnapshotOf, VoteOf};
@@ -195,6 +195,9 @@ impl RaftNetworkV2<MetaRaftConfig> for MeshRaftNetwork {
             .await?;
         match reply {
             RaftMeshCall::AppendEntriesReply(result) => Ok(result.map_err(Into::into)),
+            RaftMeshCall::AppendEntriesFatal(err) => Err(RPCError::Unreachable(Unreachable::new(
+                &AnyError::error(err),
+            ))),
             _ => Err(RPCError::Unreachable(Unreachable::new(&AnyError::error(
                 "unexpected append reply",
             )))),
@@ -270,19 +273,10 @@ pub async fn handle_inbound_rpc(
         );
     };
     let body = match call {
-        RaftMeshCall::AppendEntries(rpc) => {
-            let prev = rpc.prev_log_id;
-            let wire: StreamAppendResult<MetaRaftConfig> = match raft.append_entries(rpc).await {
-                Ok(result) => result.map_err(Into::into),
-                Err(_) => match prev {
-                    Some(id) => Err(openraft::raft::StreamAppendError::Conflict(id)),
-                    None => Err(openraft::raft::StreamAppendError::HigherVote(
-                        openraft::Vote::new(0, 0),
-                    )),
-                },
-            };
-            RaftMeshCall::AppendEntriesReply(wire)
-        }
+        RaftMeshCall::AppendEntries(rpc) => match raft.append_entries(rpc).await {
+            Ok(result) => RaftMeshCall::AppendEntriesReply(result.map_err(Into::into)),
+            Err(err) => RaftMeshCall::AppendEntriesFatal(format!("{err:?}")),
+        },
         RaftMeshCall::Vote(rpc) => {
             let result = raft.vote(rpc).await;
             RaftMeshCall::VoteReply(result.map_err(|e| StreamVoteError::Other(format!("{e:?}"))))
@@ -639,6 +633,9 @@ impl RaftNetworkV2<QueueRaftConfig> for QueueMeshRaftNetwork {
             .await?;
         match reply {
             QueueRaftCall::AppendEntriesReply(result) => Ok(result.map_err(Into::into)),
+            QueueRaftCall::AppendEntriesFatal(err) => Err(RPCError::Unreachable(Unreachable::new(
+                &AnyError::error(err),
+            ))),
             _ => Err(RPCError::Unreachable(Unreachable::new(&AnyError::error(
                 "unexpected append reply",
             )))),
@@ -734,19 +731,10 @@ pub async fn handle_inbound_queue_rpc(
         );
     };
     let body = match call {
-        QueueRaftCall::AppendEntries(rpc) => {
-            let prev = rpc.prev_log_id;
-            let wire: StreamAppendResult<QueueRaftConfig> = match raft.append_entries(rpc).await {
-                Ok(result) => result.map_err(Into::into),
-                Err(_) => match prev {
-                    Some(id) => Err(openraft::raft::StreamAppendError::Conflict(id)),
-                    None => Err(openraft::raft::StreamAppendError::HigherVote(
-                        openraft::Vote::new(0, 0),
-                    )),
-                },
-            };
-            QueueRaftCall::AppendEntriesReply(wire)
-        }
+        QueueRaftCall::AppendEntries(rpc) => match raft.append_entries(rpc).await {
+            Ok(result) => QueueRaftCall::AppendEntriesReply(result.map_err(Into::into)),
+            Err(err) => QueueRaftCall::AppendEntriesFatal(format!("{err:?}")),
+        },
         QueueRaftCall::Vote(rpc) => {
             let result = raft.vote(rpc).await;
             QueueRaftCall::VoteReply(result.map_err(|e| StreamVoteError::Other(format!("{e:?}"))))
@@ -804,16 +792,37 @@ fn queue_voter_cap(raft_replicas: usize, alive_nodes: usize) -> usize {
     raft_replicas.min(META_VOTER_CAP).min(alive_nodes).max(1)
 }
 
-fn preferred_leader_node(shard: usize, alive_sorted: &[String]) -> Option<String> {
-    if alive_sorted.is_empty() {
+fn preferred_leader_node(shard: usize, nodes_sorted: &[String]) -> Option<String> {
+    if nodes_sorted.is_empty() {
         None
     } else {
-        Some(alive_sorted[shard % alive_sorted.len()].clone())
+        Some(nodes_sorted[shard % nodes_sorted.len()].clone())
     }
+}
+
+fn placement_nodes(members: &LiveMemberSet) -> Vec<String> {
+    let mut nodes: Vec<String> = members
+        .members
+        .iter()
+        .filter(|m| m.state != MemberState::Down)
+        .map(|m| m.node_id.clone())
+        .collect();
+    nodes.sort();
+    nodes.dedup();
+    nodes
+}
+
+fn node_is_alive(members: &LiveMemberSet, node_id: &str) -> bool {
+    members
+        .members
+        .iter()
+        .any(|m| m.node_id == node_id && m.state == MemberState::Alive)
 }
 
 pub async fn queue_sync_membership_loop(raft: QueueRaft, state: QueueShardClusterState) {
     let mut interval = tokio::time::interval(Duration::from_secs(1));
+    let mut transfer_backoff = Duration::from_secs(1);
+    let mut next_transfer = tokio::time::Instant::now();
     loop {
         interval.tick().await;
         let members = state.members.load_full();
@@ -851,10 +860,24 @@ pub async fn queue_sync_membership_loop(raft: QueueRaft, state: QueueShardCluste
             }
             None => {}
         }
-        if let Some(pref) = preferred_leader_node(state.shard, &alive_nodes) {
+        let placed = placement_nodes(&members);
+        if let Some(pref) = preferred_leader_node(state.shard, &placed) {
             let pref_raft = raft_node_id(&pref);
-            if pref_raft != state.raft_id && voters.contains(&pref_raft) {
-                let _ = raft.trigger().transfer_leader(pref_raft).await;
+            if pref_raft != state.raft_id
+                && voters.contains(&pref_raft)
+                && node_is_alive(&members, &pref)
+                && tokio::time::Instant::now() >= next_transfer
+            {
+                match raft.trigger().transfer_leader(pref_raft).await {
+                    Ok(()) => {
+                        transfer_backoff = Duration::from_secs(1);
+                        next_transfer = tokio::time::Instant::now();
+                    }
+                    Err(_) => {
+                        next_transfer = tokio::time::Instant::now() + transfer_backoff;
+                        transfer_backoff = (transfer_backoff * 2).min(Duration::from_secs(16));
+                    }
+                }
             }
         }
     }
@@ -887,6 +910,36 @@ mod tests {
         assert_eq!(queue_voter_cap(3, 5), 3);
         assert_eq!(queue_voter_cap(1, 5), 1);
         assert_eq!(queue_voter_cap(5, 5), 3);
+    }
+
+    #[test]
+    fn suspect_does_not_change_preferred_leader() {
+        let members = LiveMemberSet {
+            members: vec![
+                crate::mesh::types::MemberView {
+                    node_id: "node-1".into(),
+                    state: MemberState::Alive,
+                    swim_addr: None,
+                    mesh_tcp_addr: None,
+                },
+                crate::mesh::types::MemberView {
+                    node_id: "node-2".into(),
+                    state: MemberState::Suspect,
+                    swim_addr: None,
+                    mesh_tcp_addr: None,
+                },
+                crate::mesh::types::MemberView {
+                    node_id: "node-3".into(),
+                    state: MemberState::Alive,
+                    swim_addr: None,
+                    mesh_tcp_addr: None,
+                },
+            ],
+        };
+        let placed = placement_nodes(&members);
+        assert_eq!(placed, vec!["node-1", "node-2", "node-3"]);
+        assert_eq!(preferred_leader_node(1, &placed).as_deref(), Some("node-2"));
+        assert!(!node_is_alive(&members, "node-2"));
     }
 
     #[test]

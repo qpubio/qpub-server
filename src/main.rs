@@ -37,6 +37,7 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = Config::from_env();
+    cfg.pin_queue_layout()?;
 
     let members = Arc::new(ArcSwap::from_pointee(LiveMemberSet::default()));
     let raft_pending = Arc::new(RaftRpcPending::default());
@@ -60,7 +61,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some(MetaClusterStart {
             cluster,
             mesh_inbound_rx: meta_in_rx,
-            bootstrap_voter: mesh_cfg.bootstrap && mesh_cfg.seeds.is_empty(),
+            bootstrap_voter: mesh_cfg.bootstrap,
         })
     } else {
         None
@@ -84,7 +85,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             to_mesh: queue_to_mesh_tx,
             pending: Arc::clone(&queue_pending),
         };
-        let bootstrap_voter = mesh_cfg.bootstrap && mesh_cfg.seeds.is_empty();
+        let bootstrap_voter = mesh_cfg.bootstrap;
         for shard in 0..shard_count {
             let group_id = (shard + 1) as u64;
             let current_leader = Arc::new(AtomicU64::new(0));

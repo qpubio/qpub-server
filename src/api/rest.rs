@@ -625,6 +625,7 @@ async fn cancel_job(
         Ok(job) => Json(job_dto(&job)).into_response(),
         Err(ApplyError::JobNotFound) => not_found("Job not found"),
         Err(ApplyError::InvalidTransition) => bad_request("invalid transition"),
+        Err(ApplyError::Unavailable) => service_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -647,6 +648,7 @@ async fn retry_job(
         Ok(job) => Json(job_dto(&job)).into_response(),
         Err(ApplyError::JobNotFound) => not_found("Job not found"),
         Err(ApplyError::InvalidTransition) => bad_request("invalid transition"),
+        Err(ApplyError::Unavailable) => service_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -664,6 +666,7 @@ async fn get_job(
     match app.queues.get_job(authed.tenant, &queue_name, job_id).await {
         Ok(job) => Json(job_dto(&job)).into_response(),
         Err(ApplyError::JobNotFound) => not_found("Job not found"),
+        Err(ApplyError::Unavailable) => service_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -698,6 +701,7 @@ async fn list_jobs(
             "jobs": jobs.iter().map(job_dto).collect::<Vec<_>>(),
         }))
         .into_response(),
+        Err(ApplyError::Unavailable) => service_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -736,6 +740,7 @@ async fn register_worker(
             })),
         )
             .into_response(),
+        Err(ApplyError::Unavailable) => service_unavailable(),
         Err(_) => internal(),
     }
 }
@@ -767,6 +772,7 @@ async fn heartbeat_worker(
         }))
         .into_response(),
         Err(ApplyError::JobNotFound) => not_found("Worker not found"),
+        Err(ApplyError::Unavailable) => service_unavailable(),
         Err(_) => internal(),
     }
 }

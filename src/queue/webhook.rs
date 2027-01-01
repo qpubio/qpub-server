@@ -8,6 +8,7 @@ use reqwest::Client;
 use sha2::Sha256;
 use tokio::sync::{Notify, RwLock};
 
+use crate::raft::cluster::QueueShardClusterState;
 use crate::raft::queue_sm::{ApplyOutcome, QueueCommand, QueueStore, WebhookOutboxEntry};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -29,10 +30,15 @@ pub(crate) struct WebhookDispatcher {
     notify: Arc<Notify>,
     client: Client,
     in_flight: Arc<RwLock<()>>,
+    cluster: Option<QueueShardClusterState>,
 }
 
 impl WebhookDispatcher {
-    pub fn spawn(store: QueueStore, notify: Arc<Notify>) -> Arc<Notify> {
+    pub fn spawn(
+        store: QueueStore,
+        notify: Arc<Notify>,
+        cluster: Option<QueueShardClusterState>,
+    ) -> Arc<Notify> {
         let client = Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()
@@ -42,6 +48,7 @@ impl WebhookDispatcher {
             notify: Arc::clone(&notify),
             client,
             in_flight: Arc::new(RwLock::new(())),
+            cluster,
         };
         std::thread::Builder::new()
             .name("webhook-dispatch".into())
@@ -61,6 +68,9 @@ impl WebhookDispatcher {
     async fn run(self) {
         loop {
             self.notify.notified().await;
+            if self.cluster.as_ref().is_some_and(|cl| !cl.is_leader()) {
+                continue;
+            }
             let _guard = self.in_flight.write().await;
             let entries = match self.list_pending().await {
                 Ok(entries) => entries,
@@ -91,6 +101,9 @@ impl WebhookDispatcher {
 
     async fn dispatch_one(&self, entry: &WebhookOutboxEntry) {
         loop {
+            if self.cluster.as_ref().is_some_and(|cl| !cl.is_leader()) {
+                return;
+            }
             match post_webhook(&self.client, entry).await {
                 Ok(()) => {
                     if let Err(err) = self

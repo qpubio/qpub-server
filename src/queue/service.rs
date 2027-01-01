@@ -77,7 +77,11 @@ impl QueueService {
             .into_iter()
             .map(|s| {
                 let webhook_notify = Arc::new(tokio::sync::Notify::new());
-                webhook::WebhookDispatcher::spawn(s.store.clone(), Arc::clone(&webhook_notify));
+                webhook::WebhookDispatcher::spawn(
+                    s.store.clone(),
+                    Arc::clone(&webhook_notify),
+                    s.cluster.clone(),
+                );
                 if s.cluster.is_none() {
                     webhook::WebhookDispatcher::poke(&webhook_notify);
                 }
@@ -520,6 +524,34 @@ impl QueueService {
     ) -> Result<Vec<Job>, ApplyError> {
         let shard = self.shard_for_queue(tenant, queue);
         let deadline = tokio::time::Instant::now() + wait;
+        let key = WaitKey {
+            tenant,
+            queue: queue.to_string(),
+        };
+        if !wait.is_zero() {
+            self.waiters.lock().await.enter(&key);
+        }
+        let result = self
+            .pull_until(shard, tenant, queue, worker_id, batch, wait, deadline, &key)
+            .await;
+        if !wait.is_zero() {
+            self.waiters.lock().await.leave(&key);
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn pull_until(
+        &self,
+        shard: usize,
+        tenant: TenantId,
+        queue: &str,
+        worker_id: &str,
+        batch: usize,
+        wait: Duration,
+        deadline: tokio::time::Instant,
+        key: &WaitKey,
+    ) -> Result<Vec<Job>, ApplyError> {
         loop {
             let (outcome, _) = self
                 .apply_on_shard(
@@ -553,19 +585,15 @@ impl QueueService {
             if wait.is_zero() || tokio::time::Instant::now() >= deadline {
                 return Ok(Vec::new());
             }
-            let key = WaitKey {
-                tenant,
-                queue: queue.to_string(),
-            };
             {
                 let mut waiters = self.waiters.lock().await;
-                if waiters.consume_pending(&key) {
+                if waiters.consume_pending(key) {
                     continue;
                 }
             }
             let notify = {
-                let mut waiters = self.waiters.lock().await;
-                waiters.notify_for(&key)
+                let waiters = self.waiters.lock().await;
+                waiters.notify_clone(key)
             };
             let sleep = tokio::time::sleep_until(deadline);
             tokio::pin!(sleep);
@@ -576,10 +604,6 @@ impl QueueService {
         }
     }
 
-    /// Resolves the lease token for ack/nack: a client-supplied token wins,
-    /// else the token recorded locally at pull time. In cluster mode a missing
-    /// local token becomes 0 so the shard leader can accept a worker-id-only
-    /// ack against the live lease. Standalone still requires the local pull.
     async fn resolve_lease_token(
         &self,
         job_id: &Ulid,
@@ -590,19 +614,12 @@ impl QueueService {
             return Ok(token);
         }
         let map = self.leases.lock().await;
-        if let Some(token) = map
-            .get(&LeaseKey {
-                job: job_id.clone(),
-                worker: worker_id.to_string(),
-            })
-            .copied()
-        {
-            return Ok(token);
-        }
-        if self.lanes.is_some() {
-            return Ok(0);
-        }
-        Err(ApplyError::LeaseMismatch)
+        map.get(&LeaseKey {
+            job: job_id.clone(),
+            worker: worker_id.to_string(),
+        })
+        .copied()
+        .ok_or(ApplyError::LeaseMismatch)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -920,22 +937,15 @@ impl QueueService {
         tenant: TenantId,
     ) -> Result<Vec<(QueueConfig, JobCounts, String)>, ApplyError> {
         let mut out = Vec::new();
-        let mut any_ok = false;
         for shard in 0..self.shard_count {
             match self
                 .apply_on_shard(shard, QueueCommand::ListQueues { tenant })
                 .await
             {
-                Ok((ApplyOutcome::Queues(q), _)) => {
-                    any_ok = true;
-                    out.extend(q);
-                }
-                Ok(_) => any_ok = true,
-                Err(_) => {}
+                Ok((ApplyOutcome::Queues(q), _)) => out.extend(q),
+                Ok(_) => {}
+                Err(err) => return Err(err),
             }
-        }
-        if !any_ok {
-            return Err(ApplyError::Unavailable);
         }
         out.sort_by(|a, b| a.2.cmp(&b.2));
         Ok(out)

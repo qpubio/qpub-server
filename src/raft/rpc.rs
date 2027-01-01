@@ -22,6 +22,7 @@ pub enum RaftRpcBody {
 pub enum RaftMeshCall {
     AppendEntries(AppendEntriesRequest<MetaRaftConfig>),
     AppendEntriesReply(StreamAppendResult<MetaRaftConfig>),
+    AppendEntriesFatal(String),
     Vote(VoteRequest<MetaRaftConfig>),
     VoteReply(Result<VoteResponse<MetaRaftConfig>, StreamVoteError>),
     InstallSnapshot {
@@ -40,6 +41,7 @@ pub enum RaftMeshCall {
 pub enum QueueRaftCall {
     AppendEntries(AppendEntriesRequest<QueueRaftConfig>),
     AppendEntriesReply(StreamAppendResult<QueueRaftConfig>),
+    AppendEntriesFatal(String),
     Vote(VoteRequest<QueueRaftConfig>),
     VoteReply(Result<VoteResponse<QueueRaftConfig>, StreamVoteError>),
     InstallSnapshot {
